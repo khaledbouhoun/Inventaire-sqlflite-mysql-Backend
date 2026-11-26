@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\GestQr;
+
 use Laravel\Sanctum\HasApiTokens;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -37,7 +39,7 @@ class User extends Authenticatable
     // Relations
     public function gestqrs()
     {
-        return $this->hasMany(Gestqr::class, 'gqr_usr_no', 'usr_no');
+        return $this->hasMany(GestQr::class, 'gqr_usr_no', 'usr_no');
     }
 
     public function lemplacement()

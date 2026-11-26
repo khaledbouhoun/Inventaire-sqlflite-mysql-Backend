@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\GestQr;
+
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -31,7 +33,7 @@ class Product extends Model
     // Relations
     public function gestqrs()
     {
-        return $this->hasMany(Gestqr::class, 'gqr_prd_no', 'prd_no');
+        return $this->hasMany(GestQr::class, 'gqr_prd_no', 'prd_no');
     }
 
     public function invontaies()

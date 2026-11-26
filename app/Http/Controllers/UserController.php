@@ -85,12 +85,7 @@ class UserController extends Controller
     // ---------------------------------------------------------------------
     public function logout(Request $request)
     {
-        $user = User::where('usr_no', $request->usr_no)->first();
-
-        if ($user) {
-            $user->delete();   // ❌ THIS REMOVED THE USER FROM DATABASE
-        }
-
+        // Session is stateless (no Sanctum token used), nothing to revoke.
         return response()->json(['message' => 'Logged out successfully']);
     }
 

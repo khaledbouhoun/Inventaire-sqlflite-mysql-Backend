@@ -53,12 +53,28 @@ class InvontaieController extends Controller
 
     public function filtering(Request $request)
     {
+        // 1. Get all distinct pointage IDs used in this location
+        $pointageQuery = Invontaie::query();
+        if ($request->filled('lemp_no')) {
+            $pointageQuery->where('inv_lemp_no', $request->lemp_no);
+        }
+        $pointageIds = $pointageQuery->distinct()->pluck('inv_pntg_no')
+            ->map(fn ($id) => (int) $id)->sort()->values();
+
+        if ($pointageIds->isEmpty()) {
+            return response()->json([]);
+        }
+
+        // 2. Build dynamic CASE WHEN for each pointage (IDs cast to int above)
+        $cases = $pointageIds->map(function ($id) {
+            return "SUM(CASE WHEN inv_pntg_no = {$id} THEN inv_qte ELSE 0 END) as sum_pntg_{$id}";
+        })->implode(",\n");
+
+        $selectRaw = "inv_prd_no,\n" . $cases;
+
+        // 3. Main query
         $query = Invontaie::query()
-            ->selectRaw('
-            inv_prd_no,
-            SUM(CASE WHEN inv_pntg_no = 1 THEN inv_qte ELSE 0 END) as sum_pntg_1,
-            SUM(CASE WHEN inv_pntg_no = 2 THEN inv_qte ELSE 0 END) as sum_pntg_2
-        ')
+            ->selectRaw($selectRaw)
             ->groupBy('inv_prd_no')
             ->with('product');
 
@@ -66,14 +82,21 @@ class InvontaieController extends Controller
             $query->where('inv_lemp_no', $request->lemp_no);
         }
 
-        $result = $query->get()->map(function ($item) {
-            return [
-                'invfiltr_prd_no' => $item->inv_prd_no,
+        $result = $query->get()->map(function ($item) use ($pointageIds) {
+            $row = [
+                'invfiltr_prd_no'  => $item->inv_prd_no,
                 'invfiltr_prd_nom' => optional($item->product)->prd_nom,
-                'invfiltr_pntg_1' => $item->sum_pntg_1,
-                'invfiltr_pntg_2' => $item->sum_pntg_2,
-                'invfiltr_diff' => abs($item->sum_pntg_1 - $item->sum_pntg_2),
             ];
+            foreach ($pointageIds as $id) {
+                $row["invfiltr_pntg_{$id}"] = $item->{"sum_pntg_{$id}"} ?? 0;
+            }
+            // Difference between first and last pointage (if at least 2 exist)
+            if ($pointageIds->count() >= 2) {
+                $first = $item->{"sum_pntg_{$pointageIds->first()}"} ?? 0;
+                $last  = $item->{"sum_pntg_{$pointageIds->last()}"} ?? 0;
+                $row['invfiltr_diff'] = abs($first - $last);
+            }
+            return $row;
         });
 
         return response()->json($result);

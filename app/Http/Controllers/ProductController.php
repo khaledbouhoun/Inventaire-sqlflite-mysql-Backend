@@ -107,10 +107,18 @@ class ProductController extends Controller
     // Create new product
     public function store(Request $request)
     {
-        $product = Product::create([
-            'prd_nom' => $request->prd_nom,
-            'prd_qr' => $request->prd_qr,
+        $request->validate([
+            'prd_no'  => 'required|string|max:255|unique:products,prd_no',
+            'prd_nom' => 'required|string|max:255',
+            'prd_qr'  => 'nullable|string',
         ]);
+
+        $product = Product::create([
+            'prd_no'  => $request->prd_no,
+            'prd_nom' => $request->prd_nom,
+            'prd_qr'  => $request->prd_qr,
+        ]);
+
         return response()->json($product, 201);
     }
 
@@ -127,7 +135,7 @@ class ProductController extends Controller
             'prd_qr' => $request->prd_qr,
         ]);
 
-        return response()->json($product, 201);
+        return response()->json($product, 200);
     }
 
     // Delete product

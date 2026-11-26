@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\GestQr;
+
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -26,7 +28,7 @@ class Lemplacement extends Model
 
     public function gestqrs()
     {
-        return $this->hasMany(Gestqr::class, 'gqr_lemp_no', 'lemp_no');
+        return $this->hasMany(GestQr::class, 'gqr_lemp_no', 'lemp_no');
     }
 
     public function users()
