@@ -110,12 +110,14 @@ class ProductController extends Controller
         $request->validate([
             'prd_no'  => 'required|string|max:255|unique:products,prd_no',
             'prd_nom' => 'required|string|max:255',
+            'prd_qte' => 'nullable|numeric',
             'prd_qr'  => 'nullable|string',
         ]);
 
         $product = Product::create([
             'prd_no'  => $request->prd_no,
             'prd_nom' => $request->prd_nom,
+            'prd_qte' => $request->prd_qte,
             'prd_qr'  => $request->prd_qr,
         ]);
 
@@ -130,10 +132,22 @@ class ProductController extends Controller
             return response()->json(['message' => 'Product not found'], 404);
         }
 
-        $product->update([
+        $request->validate([
+            'prd_qte' => 'nullable|numeric',
+        ]);
+
+        $data = [
             // 'prd_nom' => $request->prd_nom,
             'prd_qr' => $request->prd_qr,
-        ]);
+        ];
+
+        // Only touch prd_qte when the client sends it, so QR updates
+        // from the mobile app never wipe the imported quantity.
+        if ($request->has('prd_qte')) {
+            $data['prd_qte'] = $request->prd_qte;
+        }
+
+        $product->update($data);
 
         return response()->json($product, 200);
     }

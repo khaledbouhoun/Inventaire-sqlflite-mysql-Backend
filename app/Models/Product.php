@@ -21,13 +21,14 @@ class Product extends Model
     protected $fillable = [
         'prd_no',
         'prd_nom',
+        'prd_qte',
         'prd_qr',
     ];
 
     protected $casts = [
         'prd_no' => 'string',
         'prd_nom' => 'string',
-
+        'prd_qte' => 'float',
     ];
 
     // Relations

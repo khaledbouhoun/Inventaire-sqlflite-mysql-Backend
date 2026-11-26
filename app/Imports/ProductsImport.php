@@ -34,12 +34,14 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
         // $this->rawRows[] = $row;
         $productCode = $row['code'] ?? null;
         $productName = $row['designation'] ?? null;
+        $productQte = $this->normalizeQte($row['qte'] ?? null);
 
         try {
             if (empty($productCode) || empty($productName)) {
                 $this->results[] = [
                     'prd_no' => (string) $productCode,
                     'prd_nom' => (string) $productName,
+                    'prd_qte' => $productQte,
                     'reason' => 'Missing Code or Designation',
                     'status' => 'failed'
                 ];
@@ -50,26 +52,37 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
 
             if ($existing) {
 
-                // SAME NAME → SKIP
-                if (trim($existing->prd_nom) === trim($productName)) {
+                $sameName = trim((string) $existing->prd_nom) === trim((string) $productName);
+                $existingQte = $existing->prd_qte === null ? null : round((float) $existing->prd_qte, 2);
+                $sameQte = $existingQte === $productQte;
+
+                // SAME NAME AND SAME QTE → SKIP
+                if ($sameName && $sameQte) {
 
                     $this->results[] = [
                         'prd_no' => (string) $productCode,
                         'prd_nom' => (string) $productName,
-                        'reason' => 'Already exists (same name)',
+                        'prd_qte' => $productQte,
+                        'reason' => 'Already exists (same name and qte)',
                         'status' => 'skipped'
                     ];
                     return null;
                 }
 
-                // DIFFERENT NAME → UPDATE
+                // NAME OR QTE CHANGED → UPDATE
                 $existing->prd_nom = $productName;
+                $existing->prd_qte = $productQte;
                 $existing->save();
+
+                $changed = [];
+                if (!$sameName) $changed[] = 'name';
+                if (!$sameQte) $changed[] = 'qte';
 
                 $this->results[] = [
                     'prd_no' => (string) $productCode,
                     'prd_nom' => (string) $productName,
-                    'reason' => 'Updated (name changed)',
+                    'prd_qte' => $productQte,
+                    'reason' => 'Updated (' . implode(' and ', $changed) . ' changed)',
                     'status' => 'updated'
                 ];
                 return null;
@@ -79,11 +92,13 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
             $product = new Product([
                 'prd_no' => (string) $productCode,
                 'prd_nom' => (string) $productName,
+                'prd_qte' => $productQte,
             ]);
 
             $this->results[] = [
                 'prd_no' => (string) $productCode,
                 'prd_nom' => (string) $productName,
+                'prd_qte' => $productQte,
                 'reason' => 'Created successfully',
                 'status' => 'success'
             ];
@@ -94,6 +109,7 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
             $this->results[] = [
                 'prd_no' => (string) $productCode,
                 'prd_nom' => (string) $productName,
+                'prd_qte' => $productQte,
                 'reason' => $e->getMessage(),
                 'status' => 'failed'
             ];
@@ -102,6 +118,27 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
     }
 
 
+
+    /**
+     * Turn the CSV "qte" cell into a float rounded to 2 decimals, or null
+     * when it is empty or not a number. Accepts "12", "12.5", "12,5", " 3 ".
+     */
+    private function normalizeQte($value): ?float
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (is_int($value) || is_float($value)) {
+            return round((float) $value, 2);
+        }
+
+        $value = str_replace([' ', "\u{00A0}", ','], ['', '', '.'], trim((string) $value));
+        if ($value === '' || !is_numeric($value)) {
+            return null;
+        }
+
+        return round((float) $value, 2);
+    }
 
     public function onError(Throwable $e)
     {
