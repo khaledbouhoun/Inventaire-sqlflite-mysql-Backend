@@ -15,14 +15,14 @@ use App\Http\Controllers\InvontaieController;
 |--------------------------------------------------------------------------
 */
 
-Route::middleware('api.key')->group(function () {
+// -------------------------------
+// Test Route (public health check)
+// -------------------------------
+Route::get('/test', function () {
+    return response()->json(['message' => 'API is working!']);
+});
 
-    // -------------------------------
-    // Test Route
-    // -------------------------------
-    Route::get('/test', function () {
-        return response()->json(['message' => 'API is working!']);
-    });
+Route::middleware('api.key')->group(function () {
 
     // -------------------------------
     // User Routes
