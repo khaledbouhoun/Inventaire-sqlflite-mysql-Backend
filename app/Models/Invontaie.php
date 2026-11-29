@@ -51,10 +51,12 @@ class Invontaie extends Model
     return $this->belongsTo(Lemplacement::class, 'inv_lemp_no', 'lemp_no');
   }
 
-  // artibute
   public function getInvDateAttribute($value)
   {
-    return Carbon::parse($value)->format('Y-m-d');
+    if ($value === null) {
+      return null;
+    }
+    return Carbon::parse($value)->format('Y-m-d H:i:s');
   }
 
 }

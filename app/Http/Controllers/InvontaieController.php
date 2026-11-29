@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use App\Models\Invontaie;
+use Illuminate\Support\Facades\DB;
 
 class InvontaieController extends Controller
 {
@@ -12,42 +13,55 @@ class InvontaieController extends Controller
     // ----------------------------
     public function index(Request $request)
     {
-        $query = Invontaie::with('lemplacement', 'pointage', 'user', 'product');
+        // Single joined query (no Eloquent hydration / eager-load round trips).
+        $query = DB::table('invontaie as i')
+            ->leftJoin('lemplacement as l', 'l.lemp_no', '=', 'i.inv_lemp_no')
+            ->leftJoin('pointage as p', 'p.pntg_no', '=', 'i.inv_pntg_no')
+            ->leftJoin('users as u', 'u.usr_no', '=', 'i.inv_usr_no')
+            ->leftJoin('products as pr', 'pr.prd_no', '=', 'i.inv_prd_no')
+            ->select([
+                'i.inv_no',
+                'l.lemp_no as inv_lemp_no',
+                'l.lemp_nom as inv_lemp_nom',
+                'p.pntg_no as inv_pntg_no',
+                'p.pntg_nom as inv_pntg_nom',
+                'u.usr_no as inv_usr_no',
+                'u.usr_nom as inv_usr_nom',
+                'pr.prd_no as inv_prd_no',
+                'pr.prd_nom as inv_prd_nom',
+                'i.inv_exp',
+                'i.inv_qte',
+                DB::raw("DATE_FORMAT(i.inv_date, '%Y-%m-%d %H:%i:%s') as inv_date"),
+            ]);
 
         if ($request->filled('lemp_no')) {
-            $query->where('inv_lemp_no', $request->lemp_no);
+            $query->where('i.inv_lemp_no', $request->lemp_no);
         }
         if ($request->filled('usr_no')) {
-            $query->where('inv_usr_no', $request->usr_no);
+            $query->where('i.inv_usr_no', $request->usr_no);
         }
         if ($request->filled('pntg_no')) {
-            $query->where('inv_pntg_no', $request->pntg_no);
+            $query->where('i.inv_pntg_no', $request->pntg_no);
         }
         if ($request->filled('date_from')) {
-            $query->whereDate('inv_date', '>=', $request->date_from);
+            $query->whereDate('i.inv_date', '>=', $request->date_from);
         }
         if ($request->filled('date_to')) {
-            $query->whereDate('inv_date', '<=', $request->date_to);
+            $query->whereDate('i.inv_date', '<=', $request->date_to);
         }
 
-        $invontaies = $query->get()
-            ->map(function (Invontaie $invontaie) {
-                return [
-                    'inv_no' => $invontaie->inv_no,
-                    'inv_lemp_no' => optional($invontaie->lemplacement)->lemp_no,
-                    'inv_lemp_nom' => optional($invontaie->lemplacement)->lemp_nom,
-                    'inv_pntg_no' => optional($invontaie->pointage)->pntg_no,
-                    'inv_pntg_nom' => optional($invontaie->pointage)->pntg_nom,
-                    'inv_usr_no' => optional($invontaie->user)->usr_no,
-                    'inv_usr_nom' => optional($invontaie->user)->usr_nom,
-                    'inv_prd_no' => optional($invontaie->product)->prd_no,
-                    'inv_prd_nom' => optional($invontaie->product)->prd_nom,
-                    'inv_exp' => $invontaie->inv_exp,
-                    'inv_qte' => $invontaie->inv_qte,
-                    'inv_date' => $invontaie->inv_date,
-                ];
-            });
-        return response()->json($invontaies);
+        $rows = $query->get();
+        // Keep the same JSON types the Eloquent models produced.
+        foreach ($rows as $r) {
+            $r->inv_no = (int) $r->inv_no;
+            $r->inv_lemp_no = $r->inv_lemp_no === null ? null : (int) $r->inv_lemp_no;
+            $r->inv_pntg_no = $r->inv_pntg_no === null ? null : (int) $r->inv_pntg_no;
+            $r->inv_usr_no = $r->inv_usr_no === null ? null : (int) $r->inv_usr_no;
+            $r->inv_prd_no = $r->inv_prd_no === null ? null : (string) $r->inv_prd_no;
+            $r->inv_qte = $r->inv_qte === null ? null : (float) $r->inv_qte;
+        }
+
+        return response()->json($rows);
     }
 
 

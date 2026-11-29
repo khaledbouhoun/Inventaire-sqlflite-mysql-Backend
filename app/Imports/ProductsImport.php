@@ -6,22 +6,63 @@ use App\Models\Product;
 use Maatwebsite\Excel\Concerns\ToModel;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 use Maatwebsite\Excel\Concerns\WithChunkReading;
+use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
+use Illuminate\Support\Str;
 use Maatwebsite\Excel\DefaultValueBinder;
 use PhpOffice\PhpSpreadsheet\Cell\Cell;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use Maatwebsite\Excel\Concerns\SkipsOnError;
 use Throwable;
 
-class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingRow, WithChunkReading, SkipsOnError
+class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingRow, WithChunkReading, SkipsOnError, WithCustomValueBinder
 {
     public $results = [];
+
+    /** Row keys as produced by WithHeadingRow (slug formatter). */
+    private string $codeKey;
+    private string $designationKey;
+    private string $qteKey;
+
+    /** Column letter of the code header, found while binding the heading row. */
+    private ?string $codeColumnLetter = null;
+
+    public function __construct(?string $codeColumn = null, ?string $designationColumn = null, ?string $qteColumn = null)
+    {
+        $this->codeKey = $this->toKey($codeColumn, 'code');
+        $this->designationKey = $this->toKey($designationColumn, 'designation');
+        $this->qteKey = $this->toKey($qteColumn, 'qte');
+    }
+
+    /**
+     * Lowercase the configured header name and format it the same way
+     * WithHeadingRow formats the file's headings (Str::slug with "_"), so
+     * "Désignation" or "Code Article" match the row keys.
+     */
+    private function toKey(?string $name, string $default): string
+    {
+        $name = mb_strtolower(trim((string) $name));
+        if ($name === '') {
+            $name = $default;
+        }
+        $key = Str::slug($name, '_');
+        return $key === '' ? $default : $key;
+    }
     // public $rawRows = [];   // NEW: store all raw rows Laravel reads
 
     public function bindValue(Cell $cell, $value)
     {
-        // Force "code" column to string
-        if ($cell->getColumn() === 'A') { // Adjust A to your code column
-            $cell->setValueExplicit($value, DataType::TYPE_STRING);
+        // Heading row: remember which column holds the code header, wherever it is.
+        if ($cell->getRow() === 1) {
+            if ($this->toKey((string) $value, '') === $this->codeKey) {
+                $this->codeColumnLetter = $cell->getColumn();
+            }
+            $cell->setValueExplicit((string) $value, DataType::TYPE_STRING);
+            return true;
+        }
+
+        // Data rows: always bind the code column as a string so leading zeros survive.
+        if ($this->codeColumnLetter !== null && $cell->getColumn() === $this->codeColumnLetter) {
+            $cell->setValueExplicit($value === null ? '' : (string) $value, DataType::TYPE_STRING);
             return true;
         }
 
@@ -32,9 +73,10 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
     {
         // Save raw row exactly as Laravel read it (very important for debugging leading zeros)
         // $this->rawRows[] = $row;
-        $productCode = $row['code'] ?? null;
-        $productName = $row['designation'] ?? null;
-        $productQte = $this->normalizeQte($row['qte'] ?? null);
+        $productCode = $row[$this->codeKey] ?? null;
+        $productCode = $productCode === null ? null : trim((string) $productCode);
+        $productName = $row[$this->designationKey] ?? null;
+        $productQte = $this->normalizeQte($row[$this->qteKey] ?? null);
 
         try {
             if (empty($productCode) || empty($productName)) {

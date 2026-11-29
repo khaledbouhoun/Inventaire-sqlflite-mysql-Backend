@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use App\Models\GestQr;
 use Illuminate\Support\Facades\DB;
 use Exception;
+use Illuminate\Support\Carbon;
 
 class GestQrController extends Controller
 {
@@ -18,54 +19,63 @@ class GestQrController extends Controller
     // Range:  GET /api/gestqr?date_from=2025-01-01&date_to=2025-01-31
     public function index(Request $request)
     {
-        // Eager-load related models so accessors don't N+1 when serializing
-        $query = GestQr::with(['lemplacement', 'user', 'product']);
+        // Single joined query instead of Eloquent eager loading + accessors.
+        $query = DB::table('gestqr as g')
+            ->leftJoin('lemplacement as l', 'l.lemp_no', '=', 'g.gqr_lemp_no')
+            ->leftJoin('users as u', 'u.usr_no', '=', 'g.gqr_usr_no')
+            ->leftJoin('products as p', 'p.prd_no', '=', 'g.gqr_prd_no')
+            ->select([
+                'g.gqr_no',
+                'g.gqr_lemp_no',
+                'l.lemp_nom as gqr_lemp_nom',
+                'g.gqr_usr_no',
+                'u.usr_nom as gqr_usr_nom',
+                'g.gqr_prd_no',
+                'p.prd_nom as gqr_prd_nom',
+                'p.prd_qr as gqr_prd_qr',
+                'g.gqr_date',
+            ]);
 
         // Filter by Emplacement
         if ($request->has('lemp_no')) {
-            $query->where('gqr_lemp_no', $request->lemp_no);
+            $query->where('g.gqr_lemp_no', $request->lemp_no);
         }
 
         // Filter by User
         if ($request->has('usr_no')) {
-            $query->where('gqr_usr_no', $request->usr_no);
+            $query->where('g.gqr_usr_no', $request->usr_no);
         }
 
         // Filter by Product
         if ($request->has('prd_no')) {
-            $query->where('gqr_prd_no', $request->prd_no);
+            $query->where('g.gqr_prd_no', $request->prd_no);
         }
 
         // Filter by ID Range (gqr_no)
-        // Note: This is usually only useful if lemp_no and usr_no are also specified
         if ($request->has('id_from') && $request->has('id_to')) {
-            $query->whereBetween('gqr_no', [$request->id_from, $request->id_to]);
+            $query->whereBetween('g.gqr_no', [$request->id_from, $request->id_to]);
         }
 
         // Filter by Date Range
         if ($request->has('date_from') && $request->has('date_to')) {
-            $query->whereBetween('gqr_date', [$request->date_from, $request->date_to]);
+            $query->whereBetween('g.gqr_date', [$request->date_from, $request->date_to]);
         }
 
-        // Order by date descending, fetch and map to only the requested fields
-        $results = $query->latest('gqr_date')
-            ->orderBy('gqr_no', 'asc')
-            ->orderBy('gqr_lemp_no', 'asc')
-            ->get()
-            ->map(function ($g) {
-                return [
-                    'gqr_no' => $g->gqr_no,
-                    'gqr_lemp_no' => $g->gqr_lemp_no,
-                    'gqr_lemp_nom' => $g->gqr_lemp_nom,
-                    'gqr_usr_no' => $g->gqr_usr_no,
-                    'gqr_usr_nom' => $g->gqr_usr_nom,
-                    'gqr_prd_no' => $g->gqr_prd_no,
-                    'gqr_prd_nom' => $g->gqr_prd_nom,
-                    'gqr_prd_qr' => $g->gqr_prd_qr,
-                    'gqr_date' => $g->gqr_date ? $g->gqr_date->toIso8601String() : null,
-                ];
-            });
+        $results = $query->orderBy('g.gqr_date', 'desc')
+            ->orderBy('g.gqr_no', 'asc')
+            ->orderBy('g.gqr_lemp_no', 'asc')
+            ->get();
 
+        $tz = config('app.timezone');
+        foreach ($results as $r) {
+            $r->gqr_no = (int) $r->gqr_no;
+            $r->gqr_lemp_no = (int) $r->gqr_lemp_no;
+            $r->gqr_usr_no = (int) $r->gqr_usr_no;
+            $r->gqr_prd_no = (string) $r->gqr_prd_no;
+            $r->gqr_date = $r->gqr_date
+                ? Carbon::parse($r->gqr_date, $tz)->toIso8601String()
+                : null;
+        }
 
         if ($results->isEmpty()) {
             return response()->json([], 404);

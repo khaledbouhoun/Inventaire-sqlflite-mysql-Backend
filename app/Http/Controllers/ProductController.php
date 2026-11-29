@@ -6,6 +6,7 @@ use App\Imports\ProductsImport;
 use Illuminate\Http\Request;
 use App\Models\Product;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\DB;
 
 use Maatwebsite\Excel\Facades\Excel; // <-- use Facade here
 
@@ -16,8 +17,21 @@ class ProductController extends Controller
 
     public function index()
     {
-        $products = Product::all();
+        $products = $this->castProducts(
+            DB::table('products')->select('prd_no', 'prd_nom', 'prd_qte', 'prd_qr')->get()
+        );
         return response()->json($products);
+    }
+
+    // Mirror the Product model casts (prd_no/prd_nom string, prd_qte float).
+    private function castProducts($rows)
+    {
+        foreach ($rows as $r) {
+            $r->prd_no = (string) $r->prd_no;
+            $r->prd_nom = $r->prd_nom === null ? null : (string) $r->prd_nom;
+            $r->prd_qte = $r->prd_qte === null ? null : (float) $r->prd_qte;
+        }
+        return $rows;
     }
 
     public function limit(Request $request)
@@ -36,8 +50,12 @@ class ProductController extends Controller
             $offset = 0;
         }
 
-        $total = Product::count();
-        $products = Product::skip($offset)->take($limit)->get();
+        $total = DB::table('products')->count();
+        $products = $this->castProducts(
+            DB::table('products')
+                ->select('prd_no', 'prd_nom', 'prd_qte', 'prd_qr')
+                ->skip($offset)->take($limit)->get()
+        );
 
         return response()->json([
             'data' => $products,
@@ -66,6 +84,9 @@ class ProductController extends Controller
 
         $validator = Validator::make($request->all(), [
             'file' => 'required|mimes:csv',
+            'code_column' => 'nullable|string|max:100',
+            'designation_column' => 'nullable|string|max:100',
+            'qte_column' => 'nullable|string|max:100',
         ]);
 
         if ($validator->fails()) {
@@ -75,7 +96,12 @@ class ProductController extends Controller
             ], 422);
         }
 
-        $import = new ProductsImport();
+        // Optional CSV header names (lowercased), defaulting to code / designation / qte.
+        $import = new ProductsImport(
+            $request->input('code_column'),
+            $request->input('designation_column'),
+            $request->input('qte_column'),
+        );
 
         try {
             Excel::import($import, $request->file('file'));
