@@ -1,8 +1,8 @@
 {
     "name": "laravel/laravel",
     "type": "project",
-    "description": "The Laravel Framework.",
-    "keywords": ["framework", "laravel"],
+    "description": "REST API backend for a mobile inventory (stock-taking) app: products, locations, counting sessions, QR assignments and inventory counts.",
+    "keywords": ["laravel", "inventory", "rest-api", "qr-code"],
     "license": "MIT",
     "require": {
         "php": "^8.1",
