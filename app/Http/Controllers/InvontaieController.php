@@ -175,9 +175,16 @@ class InvontaieController extends Controller
     // ----------------------------
     // 4️⃣ Update a Invontaie
     // ----------------------------
-    // الكود المعدّل مع استجابة النجاح
-    public function update(Request $request, Invontaie $invontaie)
+    // The route parameter is {id}, so implicit model binding on
+    // "$invontaie" never matched and an empty model was updated (no-op).
+    public function update(Request $request, $id)
     {
+        $invontaie = Invontaie::find($id);
+
+        if (!$invontaie) {
+            return response()->json(['message' => 'Invontaie not found'], 404);
+        }
+
         $validatedData = $request->validate([
             'inv_exp' => 'required|string|max:255',
         ]);
