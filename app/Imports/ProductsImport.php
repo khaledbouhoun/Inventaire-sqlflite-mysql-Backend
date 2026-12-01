@@ -6,6 +6,7 @@ use App\Models\Product;
 use Maatwebsite\Excel\Concerns\ToModel;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 use Maatwebsite\Excel\Concerns\WithChunkReading;
+use Maatwebsite\Excel\Concerns\WithCustomCsvSettings;
 use Maatwebsite\Excel\Concerns\WithCustomValueBinder;
 use Illuminate\Support\Str;
 use Maatwebsite\Excel\DefaultValueBinder;
@@ -14,7 +15,7 @@ use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use Maatwebsite\Excel\Concerns\SkipsOnError;
 use Throwable;
 
-class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingRow, WithChunkReading, SkipsOnError, WithCustomValueBinder
+class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingRow, WithChunkReading, SkipsOnError, WithCustomValueBinder, WithCustomCsvSettings
 {
     public $results = [];
 
@@ -22,15 +23,71 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
     private string $codeKey;
     private string $designationKey;
     private string $qteKey;
+    private string $delimiter;
 
     /** Column letter of the code header, found while binding the heading row. */
     private ?string $codeColumnLetter = null;
 
-    public function __construct(?string $codeColumn = null, ?string $designationColumn = null, ?string $qteColumn = null)
-    {
+    public function __construct(
+        ?string $codeColumn = null,
+        ?string $designationColumn = null,
+        ?string $qteColumn = null,
+        string $delimiter = ','
+    ) {
         $this->codeKey = $this->toKey($codeColumn, 'code');
         $this->designationKey = $this->toKey($designationColumn, 'designation');
         $this->qteKey = $this->toKey($qteColumn, 'qte');
+        $this->delimiter = $delimiter;
+    }
+
+    /**
+     * Detect the CSV delimiter from the first non-empty line (header row)
+     * so both comma-separated and semicolon-separated Excel exports work.
+     */
+    public static function detectDelimiter(string $filePath): string
+    {
+        $handle = @fopen($filePath, 'rb');
+        if ($handle === false) {
+            return ',';
+        }
+
+        $firstLine = '';
+        while (($line = fgets($handle)) !== false) {
+            $trimmed = trim($line);
+            if ($trimmed !== '') {
+                $firstLine = $trimmed;
+                break;
+            }
+        }
+        fclose($handle);
+
+        if ($firstLine === '') {
+            return ',';
+        }
+
+        // Strip UTF-8 BOM if present.
+        $firstLine = preg_replace('/^\xEF\xBB\xBF/', '', $firstLine);
+
+        $bestDelimiter = ',';
+        $bestCount = 1;
+
+        foreach ([',', ';', "\t", '|'] as $candidate) {
+            $columns = str_getcsv($firstLine, $candidate);
+            $count = count($columns);
+            if ($count > $bestCount) {
+                $bestCount = $count;
+                $bestDelimiter = $candidate;
+            }
+        }
+
+        return $bestDelimiter;
+    }
+
+    public function getCsvSettings(): array
+    {
+        return [
+            'delimiter' => $this->delimiter,
+        ];
     }
 
     /**
