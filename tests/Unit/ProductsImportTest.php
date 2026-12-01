@@ -3,6 +3,8 @@
 namespace Tests\Unit;
 
 use App\Imports\ProductsImport;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Validator;
 use Tests\TestCase;
 
 class ProductsImportTest extends TestCase
@@ -40,6 +42,20 @@ class ProductsImportTest extends TestCase
         $import = new ProductsImport(null, null, null, ';');
 
         $this->assertSame(['delimiter' => ';'], $import->getCsvSettings());
+    }
+
+    public function test_semicolon_csv_with_text_plain_mime_passes_validation(): void
+    {
+        $path = $this->createTempCsv("id;Nom;qte\n1;a;10\n2;b;20\n");
+        $uploaded = new UploadedFile($path, 'Classeur1.csv', 'text/csv', null, true);
+
+        $validator = Validator::make(
+            ['file' => $uploaded],
+            ['file' => 'required|file|mimes:csv,txt']
+        );
+
+        $this->assertFalse($validator->fails());
+        @unlink($path);
     }
 
     private function createTempCsv(string $contents): string

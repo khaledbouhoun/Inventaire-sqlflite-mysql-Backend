@@ -83,7 +83,7 @@ class ProductController extends Controller
         ini_set('memory_limit', '1024M');   // increase memory if needed
 
         $validator = Validator::make($request->all(), [
-            'file' => 'required|mimes:csv',
+            'file' => 'required|file|mimes:csv,txt',
             'code_column' => 'nullable|string|max:100',
             'designation_column' => 'nullable|string|max:100',
             'qte_column' => 'nullable|string|max:100',
