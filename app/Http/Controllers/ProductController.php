@@ -96,15 +96,19 @@ class ProductController extends Controller
             ], 422);
         }
 
+        $file = $request->file('file');
+        $delimiter = ProductsImport::detectDelimiter($file->getRealPath());
+
         // Optional CSV header names (lowercased), defaulting to code / designation / qte.
         $import = new ProductsImport(
             $request->input('code_column'),
             $request->input('designation_column'),
             $request->input('qte_column'),
+            $delimiter,
         );
 
         try {
-            Excel::import($import, $request->file('file'));
+            Excel::import($import, $file);
             return response()->json([
                 'data' => $import->results,
                 // 'raw' => $import->rawRows,   // what Laravel actually read 
