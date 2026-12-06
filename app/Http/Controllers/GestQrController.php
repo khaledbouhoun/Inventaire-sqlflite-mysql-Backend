@@ -103,7 +103,7 @@ class GestQrController extends Controller
         $date = $validated['gqr_date'] ?? now();
 
         try {
-            $gestqr = DB::transaction(function () use ($lemp, $usr, $prd, $date) {
+            [$created, $record] = DB::transaction(function () use ($lemp, $usr, $prd, $date) {
 
                 // 2. Lock rows to calculate next gqr_no safely
                 $maxNo = DB::table('gestqr')
@@ -115,40 +115,64 @@ class GestQrController extends Controller
                 $nextNo = $maxNo ? $maxNo + 1 : 1;
 
                 // 3. Check for duplicates (same product, same user, same location)
-                $exists = DB::table('gestqr')
-                    ->where('gqr_lemp_no', $lemp)
+                $existing = GestQr::where('gqr_lemp_no', $lemp)
                     ->where('gqr_usr_no', $usr)
                     ->where('gqr_prd_no', $prd)
-                    ->exists();
+                    ->first();
 
-                if ($exists) {
-                    throw new Exception("This product already exists for this user and emplacement.", 409);
+                if ($existing) {
+                    return [false, $existing];
                 }
 
                 // 4. Create Record
-                return GestQr::create([
+                return [true, GestQr::create([
                     'gqr_no' => $nextNo,
                     'gqr_lemp_no' => $lemp,
                     'gqr_usr_no' => $usr,
                     'gqr_prd_no' => $prd,
                     'gqr_date' => $date,
-                ]);
+                ])];
             });
-
-            return response()->json([
-                'status' => 'success',
-                'message' => 'Record created successfully',
-                'data' => $gestqr,
-            ], 201);
-        } catch (Exception $e) {
-            // Return specific status code if set (like 409 conflict), else 400
-            $status = $e->getCode() && is_int($e->getCode()) && $e->getCode() > 200 ? $e->getCode() : 400;
-
+        } catch (\Throwable $e) {
+            // Unexpected server/database failure: 500 so clients retry later
+            // (it used to be a 400, which looked like a permanent rejection).
+            report($e);
             return response()->json([
                 'status' => 'error',
-                'message' => $e->getMessage(),
-            ], $status);
+                'code' => 'server_error',
+                'message' => 'Unable to save the record, please retry.',
+            ], 500);
         }
+
+        if (!$created) {
+            // Same business identity (emplacement, user, product) already
+            // exists. The existing record is returned so an offline client
+            // retrying an upload can verify it and mark its copy synchronized.
+            return response()->json([
+                'status' => 'error',
+                'code' => 'duplicate',
+                'message' => 'This product already exists for this user and emplacement.',
+                'data' => $this->presentRecord($record),
+            ], 409);
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Record created successfully',
+            'data' => $this->presentRecord($record),
+        ], 201);
+    }
+
+    private function presentRecord(GestQr $record): array
+    {
+        // Keep the appended *_nom / *_qr fields the 201 response always had.
+        return array_merge($record->toArray(), [
+            'gqr_no' => (int) $record->gqr_no,
+            'gqr_lemp_no' => (int) $record->gqr_lemp_no,
+            'gqr_usr_no' => (int) $record->gqr_usr_no,
+            'gqr_prd_no' => (string) $record->gqr_prd_no,
+            'gqr_date' => $record->gqr_date ? Carbon::parse($record->gqr_date)->toIso8601String() : null,
+        ]);
     }
 
     // ----------------------------

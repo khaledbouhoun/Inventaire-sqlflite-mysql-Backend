@@ -28,8 +28,17 @@ return new class extends Migration
         return !empty($rows);
     }
 
+    /** information_schema is MySQL-only; skip on other drivers (e.g. SQLite tests). */
+    private function isMysql(): bool
+    {
+        return in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true);
+    }
+
     public function up(): void
     {
+        if (!$this->isMysql()) {
+            return;
+        }
         foreach ($this->indexes as $table => $columns) {
             if (!Schema::hasTable($table)) {
                 continue;
@@ -46,6 +55,9 @@ return new class extends Migration
 
     public function down(): void
     {
+        if (!$this->isMysql()) {
+            return;
+        }
         foreach ($this->indexes as $table => $columns) {
             if (!Schema::hasTable($table)) {
                 continue;
