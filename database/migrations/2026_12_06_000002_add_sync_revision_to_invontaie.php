@@ -1,9 +1,8 @@
 <?php
 
+use App\Support\SchemaInspector;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -16,12 +15,9 @@ use Illuminate\Support\Facades\Schema;
  *  - inv_updated_at  server time of the last accepted write (audit only)
  *
  * Purely additive: existing rows keep their data and start at inv_rev = 1.
- * The unique business-identity index is only added when the table holds no
- * duplicates; otherwise it is skipped and logged (no row is ever deleted).
  */
 return new class extends Migration
 {
-    private const IDENTITY_INDEX = 'invontaie_identity_unique';
     private const UUID_INDEX = 'invontaie_inv_uuid_index';
 
     public function up(): void
@@ -32,7 +28,8 @@ return new class extends Migration
 
         Schema::table('invontaie', function (Blueprint $table) {
             if (!Schema::hasColumn('invontaie', 'inv_qte')) {
-                $table->double('inv_qte')->default(0);
+                // NULL (unknown), never 0: a 0 would look like a real count.
+                $table->double('inv_qte')->nullable();
             }
             if (!Schema::hasColumn('invontaie', 'inv_rev')) {
                 $table->unsignedInteger('inv_rev')->default(1);
@@ -54,29 +51,9 @@ return new class extends Migration
             });
         }
 
-        if (!$this->indexExists(self::IDENTITY_INDEX)) {
-            $duplicates = DB::table('invontaie')
-                ->select('inv_lemp_no', 'inv_pntg_no', 'inv_usr_no', 'inv_prd_no')
-                ->groupBy('inv_lemp_no', 'inv_pntg_no', 'inv_usr_no', 'inv_prd_no')
-                ->havingRaw('COUNT(*) > 1')
-                ->limit(1)
-                ->get();
-
-            if ($duplicates->isEmpty()) {
-                Schema::table('invontaie', function (Blueprint $table) {
-                    $table->unique(
-                        ['inv_lemp_no', 'inv_pntg_no', 'inv_usr_no', 'inv_prd_no'],
-                        self::IDENTITY_INDEX
-                    );
-                });
-            } else {
-                Log::warning(
-                    'invontaie: duplicate (lemp, pntg, usr, prd) rows found; unique index '
-                    . self::IDENTITY_INDEX . ' was NOT created. Merge the duplicates manually, '
-                    . 'then re-run this migration (rollback + migrate) to add it.'
-                );
-            }
-        }
+        // The unique business-identity index is added by its own migration
+        // (2026_12_07_000004), which never fails and never deletes or merges
+        // rows: see docs/SYNC_PROTOCOL.md, "Duplicate lines".
     }
 
     public function down(): void
@@ -84,12 +61,10 @@ return new class extends Migration
         if (!Schema::hasTable('invontaie')) {
             return;
         }
-        foreach ([self::IDENTITY_INDEX, self::UUID_INDEX] as $index) {
-            if ($this->indexExists($index)) {
-                Schema::table('invontaie', function (Blueprint $table) use ($index) {
-                    $table->dropIndex($index);
-                });
-            }
+        if ($this->indexExists(self::UUID_INDEX)) {
+            Schema::table('invontaie', function (Blueprint $table) {
+                $table->dropIndex(self::UUID_INDEX);
+            });
         }
         $columns = array_values(array_filter(
             ['inv_rev', 'inv_uuid', 'inv_client_rev', 'inv_updated_at'],
@@ -104,20 +79,6 @@ return new class extends Migration
 
     private function indexExists(string $name): bool
     {
-        $driver = DB::connection()->getDriverName();
-        if ($driver === 'mysql' || $driver === 'mariadb') {
-            return !empty(DB::select(
-                'SELECT 1 FROM information_schema.statistics
-                 WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1',
-                ['invontaie', $name]
-            ));
-        }
-        if ($driver === 'sqlite') {
-            return !empty(DB::select(
-                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ? LIMIT 1",
-                [$name]
-            ));
-        }
-        return false;
+        return SchemaInspector::indexExists('invontaie', $name);
     }
 };

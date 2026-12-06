@@ -2,9 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Database\QueryException;
-use Illuminate\Http\Request;
 use App\Models\Invontaie;
+use App\Services\InventoryWriter;
+use App\Services\QuantityExpression;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -35,7 +36,18 @@ class InvontaieController extends Controller
                 'i.inv_qte',
                 'i.inv_rev',
                 'i.inv_date',
+                'i.inv_updated_at',
+                'i.inv_corrected_at',
             ]);
+
+        // Employees only ever see their own lines (administrators: all).
+        if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)) {
+            $self = (int) $this->actor($request)->getKey();
+            if ($request->filled('usr_no') && (int) $request->usr_no !== $self) {
+                return $this->forbiddenEmployee();
+            }
+            $query->where('i.inv_usr_no', $self);
+        }
 
         if ($request->filled('lemp_no')) {
             $query->where('i.inv_lemp_no', $request->lemp_no);
@@ -65,6 +77,9 @@ class InvontaieController extends Controller
             $r->inv_rev = $r->inv_rev === null ? 1 : (int) $r->inv_rev;
             // Same 'Y-m-d H:i:s' format DATE_FORMAT produced, but portable (MySQL + SQLite).
             $r->inv_date = $r->inv_date === null ? null : Carbon::parse($r->inv_date)->format('Y-m-d H:i:s');
+            $r->inv_updated_at = $r->inv_updated_at === null ? null : Carbon::parse($r->inv_updated_at)->toIso8601String();
+            $r->inv_corrected = $r->inv_corrected_at !== null;
+            $r->inv_corrected_at = $r->inv_corrected_at === null ? null : Carbon::parse($r->inv_corrected_at)->toIso8601String();
         }
 
         return response()->json($rows);
@@ -124,26 +139,26 @@ class InvontaieController extends Controller
 
 
     // ----------------------------
-    // 2️⃣ Store a new Invontaie
+    // 2️⃣ Store a new Invontaie (upload from the mobile app)
     // ----------------------------
     //
-    // Conflict policy (documented in docs/SYNC_PROTOCOL.md):
-    //  * A line is identified by (inv_lemp_no, inv_pntg_no, inv_usr_no, inv_prd_no).
-    //  * The server owns a revision counter `inv_rev`. Device clocks are NEVER
-    //    used to decide which write wins (inv_date is informational only).
-    //  * A revision-aware client sends `inv_uuid` (stable id of its local
-    //    record), `inv_client_rev` (local edit counter) and `base_rev` (the
-    //    server revision its edit was based on, null when it never saw one).
-    //      - no line yet                          -> created (201)
-    //      - last writer is the same inv_uuid     -> newer client_rev applied,
-    //                                                same/older one is a replay (200, already_applied)
-    //      - otherwise base_rev == inv_rev        -> applied (200)
-    //      - otherwise                            -> 409 stale_revision + current server line
-    //  * Legacy APKs (no inv_uuid) keep last-write-wins on lines that were never
-    //    written by a revision-aware client; on other lines they get a 409, so
-    //    an old offline phone can no longer silently overwrite newer counts.
-    public function store(Request $request)
+    // Conflict policy: see App\Services\InventoryWriter and
+    // docs/SYNC_PROTOCOL.md. Authenticated employees may only write their own
+    // lines (inv_usr_no is checked against the token, never trusted) and must
+    // use the revision protocol (inv_uuid + inv_client_rev).
+    public function store(Request $request, InventoryWriter $writer)
     {
+        $legacy = $this->isLegacy($request);
+
+        if (!$legacy) {
+            $self = (int) $this->actor($request)->getKey();
+            if (!$request->has('inv_usr_no')) {
+                $request->merge(['inv_usr_no' => $self]);
+            } elseif ((int) $request->input('inv_usr_no') !== $self) {
+                return $this->forbiddenEmployee();
+            }
+        }
+
         $validated = $request->validate([
             'inv_lemp_no' => 'required|integer|exists:lemplacement,lemp_no',
             'inv_pntg_no' => 'required|integer|exists:pointage,pntg_no',
@@ -152,43 +167,58 @@ class InvontaieController extends Controller
             'inv_exp' => 'required|string|max:255',
             'inv_qte' => 'required|numeric',
             'inv_date' => 'nullable|date',
-            'inv_uuid' => 'nullable|string|max:64',
-            'inv_client_rev' => 'nullable|integer|min:1',
+            'inv_uuid' => ($legacy ? 'nullable' : 'required') . '|string|max:64',
+            // An edit id without its edit counter cannot be checked: refused.
+            'inv_client_rev' => 'nullable|required_with:inv_uuid|integer|min:1',
             'base_rev' => 'nullable|integer|min:0',
         ]);
 
+        if ($invalid = $this->checkQuantity($validated['inv_exp'], (float) $validated['inv_qte'])) {
+            return $invalid;
+        }
+
         try {
-            [$outcome, $line] = $this->applyInventoryWrite($validated);
-        } catch (QueryException $e) {
-            // Unique identity index hit by a concurrent create: the line now
-            // exists, so evaluate the request again against it (once).
-            if (!$this->isUniqueViolation($e)) {
-                throw $e;
+            [$outcome, $line] = $writer->apply($validated);
+        } catch (\Throwable $e) {
+            if ($writer->isBusy($e)) {
+                return $this->busy();
             }
-            [$outcome, $line] = $this->applyInventoryWrite($validated);
+            throw $e;
         }
 
         $data = $this->presentLine($line);
 
         return match ($outcome) {
-            'created' => response()->json([
+            InventoryWriter::CREATED => response()->json([
                 'status' => 'success',
                 'code' => 'created',
                 'message' => 'Invontaie created successfully',
                 'data' => $data,
             ], 201),
-            'updated' => response()->json([
+            InventoryWriter::UPDATED => response()->json([
                 'status' => 'success',
                 'code' => 'updated',
                 'message' => 'Invontaie updated successfully',
                 'data' => $data,
             ], 200),
-            'replayed' => response()->json([
+            InventoryWriter::REPLAYED => response()->json([
                 'status' => 'success',
                 'code' => 'already_applied',
                 'message' => 'This change was already applied',
                 'data' => $data,
             ], 200),
+            InventoryWriter::CORRECTION_PROTECTED => response()->json([
+                'status' => 'error',
+                'code' => 'correction_protected',
+                'message' => 'This inventory line was corrected by an administrator. Update the application to review it.',
+                'data' => $data,
+            ], 409),
+            InventoryWriter::UPGRADE_REQUIRED => response()->json([
+                'status' => 'error',
+                'code' => 'upgrade_required',
+                'message' => 'This inventory line was modified by an up-to-date client. Update the application to review it.',
+                'data' => $data,
+            ], 409),
             default => response()->json([
                 'status' => 'error',
                 'code' => 'stale_revision',
@@ -199,74 +229,38 @@ class InvontaieController extends Controller
     }
 
     /**
-     * @return array{0: string, 1: Invontaie} outcome (created|updated|replayed|conflict) and the line
+     * inv_qte must be the value of inv_exp: an expression the server cannot
+     * evaluate, or a quantity that does not match it, is refused (422)
+     * instead of being stored as a misleading count (e.g. 0).
      */
-    private function applyInventoryWrite(array $v): array
+    private function checkQuantity(string $exp, float $qte)
     {
-        return DB::transaction(function () use ($v) {
-            $identity = [
-                'inv_lemp_no' => (int) $v['inv_lemp_no'],
-                'inv_pntg_no' => (int) $v['inv_pntg_no'],
-                'inv_usr_no' => (int) $v['inv_usr_no'],
-                'inv_prd_no' => (string) $v['inv_prd_no'],
-            ];
-            $uuid = $v['inv_uuid'] ?? null;
-            $clientRev = isset($v['inv_client_rev']) ? (int) $v['inv_client_rev'] : null;
-            $revisionAware = $uuid !== null && $uuid !== '';
-
-            $existing = Invontaie::where($identity)
-                ->orderByDesc('inv_no')
-                ->lockForUpdate()
-                ->first();
-
-            $values = [
-                'inv_exp' => $v['inv_exp'],
-                'inv_qte' => (float) $v['inv_qte'],
-                'inv_uuid' => $revisionAware ? $uuid : null,
-                'inv_client_rev' => $revisionAware ? $clientRev : null,
-                'inv_updated_at' => now(),
-            ];
-
-            if (!$existing) {
-                $line = Invontaie::create($identity + $values + [
-                    'inv_date' => $v['inv_date'] ?? now(),
-                    'inv_rev' => 1,
-                ]);
-                return ['created', $line->fresh()];
-            }
-
-            $currentRev = (int) ($existing->inv_rev ?? 1);
-
-            if ($revisionAware) {
-                $sameWriter = $existing->inv_uuid !== null && hash_equals((string) $existing->inv_uuid, (string) $uuid);
-                if ($sameWriter) {
-                    $applied = $existing->inv_client_rev;
-                    if ($clientRev !== null && $applied !== null && $clientRev <= (int) $applied) {
-                        // Retry of a write that was already applied (e.g. the
-                        // response was lost), or an older edit arriving late.
-                        return ['replayed', $existing];
-                    }
-                } else {
-                    $baseRev = $v['base_rev'] ?? null;
-                    if ($baseRev === null || (int) $baseRev !== $currentRev) {
-                        return ['conflict', $existing];
-                    }
-                }
-            } elseif ($existing->inv_uuid !== null) {
-                // Legacy client cannot prove it saw the current revision.
-                return ['conflict', $existing];
-            }
-
-            $existing->fill($values + ['inv_rev' => $currentRev + 1]);
-            $existing->save();
-            return ['updated', $existing->fresh()];
-        });
+        $value = QuantityExpression::evaluate($exp);
+        if ($value === null) {
+            return response()->json([
+                'message' => 'The quantity expression is invalid.',
+                'code' => 'invalid_expression',
+                'errors' => ['inv_exp' => ['The quantity expression is invalid.']],
+            ], 422);
+        }
+        if (!QuantityExpression::matches($exp, $qte)) {
+            return response()->json([
+                'message' => 'The quantity does not match its expression.',
+                'code' => 'quantity_mismatch',
+                'errors' => ['inv_qte' => ["The quantity must be {$value} for this expression."]],
+            ], 422);
+        }
+        return null;
     }
 
-    private function isUniqueViolation(QueryException $e): bool
+    private function busy()
     {
-        $sqlState = $e->errorInfo[0] ?? null;
-        return $sqlState === '23000' || $sqlState === '23505';
+        $after = max(1, (int) config('inventory.busy_retry_after', 2));
+        return response()->json([
+            'status' => 'error',
+            'code' => 'busy',
+            'message' => 'The server is busy, please retry.',
+        ], 503)->header('Retry-After', (string) $after);
     }
 
     private function presentLine(Invontaie $line): array
@@ -283,6 +277,9 @@ class InvontaieController extends Controller
             'inv_rev' => (int) ($line->inv_rev ?? 1),
             'inv_uuid' => $line->inv_uuid,
             'inv_client_rev' => $line->inv_client_rev === null ? null : (int) $line->inv_client_rev,
+            'inv_updated_at' => $line->inv_updated_at?->toIso8601String(),
+            'inv_corrected' => $line->inv_corrected_at !== null,
+            'inv_corrected_at' => $line->inv_corrected_at?->toIso8601String(),
         ];
     }
 
@@ -290,59 +287,103 @@ class InvontaieController extends Controller
     // ----------------------------
     // 3️⃣ Show a single Invontaie
     // ----------------------------
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $invontaie = Invontaie::find($id);
 
         if (!$invontaie) {
             return response()->json(['message' => 'Invontaie not found'], 404);
         }
+        if (!$this->mayAccessEmployee($request, $invontaie->inv_usr_no)) {
+            return $this->forbiddenEmployee();
+        }
 
         return response()->json($invontaie);
     }
 
     // ----------------------------
-    // 4️⃣ Update a Invontaie
+    // 4️⃣ Administrator correction (POST /invontaies/{id}, admin only)
     // ----------------------------
-    // Back-office correction. The route parameter is {id}, so implicit model
-    // binding never matched before (the update silently did nothing); the line
-    // is now loaded explicitly. A correction bumps the server revision and
-    // clears the device writer, so a phone holding an older value gets a 409
-    // instead of overwriting the correction.
+    // inv_exp is required. inv_qte is recalculated from it when omitted; when
+    // given it must match. An expression the server cannot evaluate is
+    // refused, so a correction can never store a misleading quantity.
+    // The line is marked as corrected and its revision bumped: phones holding
+    // an older value get a 409, and legacy clients can no longer overwrite it.
+    // Optional base_rev: refuse the correction if the line changed meanwhile.
     public function update(Request $request, $id)
     {
-        $validatedData = $request->validate([
+        $validated = $request->validate([
             'inv_exp' => 'required|string|max:255',
             'inv_qte' => 'nullable|numeric',
+            'base_rev' => 'nullable|integer|min:1',
         ]);
 
-        $invontaie = DB::transaction(function () use ($id, $validatedData) {
-            $line = Invontaie::lockForUpdate()->find($id);
-            if (!$line) {
-                return null;
-            }
-            $changes = ['inv_exp' => $validatedData['inv_exp']];
-            if (array_key_exists('inv_qte', $validatedData) && $validatedData['inv_qte'] !== null) {
-                $changes['inv_qte'] = (float) $validatedData['inv_qte'];
-            }
-            $line->fill($changes + [
-                'inv_rev' => (int) ($line->inv_rev ?? 1) + 1,
-                'inv_uuid' => null,
-                'inv_client_rev' => null,
-                'inv_updated_at' => now(),
-            ]);
-            $line->save();
-            return $line->fresh();
-        });
+        $evaluated = QuantityExpression::evaluate($validated['inv_exp']);
+        if ($evaluated === null) {
+            return response()->json([
+                'message' => 'The quantity expression is invalid.',
+                'code' => 'invalid_expression',
+                'errors' => ['inv_exp' => ['The quantity expression is invalid.']],
+            ], 422);
+        }
+        $qte = $validated['inv_qte'] ?? null;
+        if ($qte !== null && !QuantityExpression::matches($validated['inv_exp'], (float) $qte)) {
+            return response()->json([
+                'message' => 'The quantity does not match its expression.',
+                'code' => 'quantity_mismatch',
+                'errors' => ['inv_qte' => ["The quantity must be {$evaluated} for this expression."]],
+            ], 422);
+        }
+        $qte = $qte === null ? $evaluated : (float) $qte;
+        $adminNo = $this->actor($request)?->getKey();
 
-        if (!$invontaie) {
-            return response()->json(['message' => 'Invontaie not found'], 404);
+        try {
+            $result = DB::transaction(function () use ($id, $validated, $qte, $adminNo) {
+                $line = Invontaie::lockForUpdate()->find($id);
+                if (!$line) {
+                    return null;
+                }
+                $rev = (int) ($line->inv_rev ?? 1);
+                if (isset($validated['base_rev']) && (int) $validated['base_rev'] !== $rev) {
+                    return ['conflict', $line];
+                }
+                $line->fill([
+                    'inv_exp' => $validated['inv_exp'],
+                    'inv_qte' => $qte,
+                    'inv_rev' => $rev + 1,
+                    'inv_uuid' => null,
+                    'inv_client_rev' => null,
+                    'inv_updated_at' => now(),
+                    'inv_corrected_at' => now(),
+                    'inv_corrected_by' => $adminNo,
+                ]);
+                $line->save();
+                return ['updated', $line->fresh()];
+            }, max(1, (int) config('inventory.write_attempts', 3)));
+        } catch (\Throwable $e) {
+            if (app(InventoryWriter::class)->isBusy($e)) {
+                return $this->busy();
+            }
+            throw $e;
         }
 
-        // إرجاع استجابة JSON ناجحة
+        if ($result === null) {
+            return response()->json(['message' => 'Invontaie not found'], 404);
+        }
+        [$outcome, $line] = $result;
+        if ($outcome === 'conflict') {
+            return response()->json([
+                'status' => 'error',
+                'code' => 'stale_revision',
+                'message' => 'The line changed since you opened it.',
+                'data' => $this->presentLine($line),
+            ], 409);
+        }
+
         return response()->json([
             'message' => 'Invontaie exp updated successfully',
-            'data' => $invontaie
+            'code' => 'corrected',
+            'data' => $this->presentLine($line),
         ], 200);
     }
 

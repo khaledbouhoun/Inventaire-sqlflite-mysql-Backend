@@ -41,8 +41,14 @@ class GestQrController extends Controller
             $query->where('g.gqr_lemp_no', $request->lemp_no);
         }
 
-        // Filter by User
-        if ($request->has('usr_no')) {
+        // Filter by User. Employees only ever see their own records.
+        if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)) {
+            $self = (int) $this->actor($request)->getKey();
+            if ($request->has('usr_no') && (int) $request->usr_no !== $self) {
+                return $this->forbiddenEmployee();
+            }
+            $query->where('g.gqr_usr_no', $self);
+        } elseif ($request->has('usr_no')) {
             $query->where('g.gqr_usr_no', $request->usr_no);
         }
 
@@ -89,6 +95,17 @@ class GestQrController extends Controller
     // ----------------------------
     public function store(Request $request)
     {
+        // 0. The record belongs to the authenticated employee (never trusted
+        //    from the body).
+        if (!$this->isLegacy($request)) {
+            $self = (int) $this->actor($request)->getKey();
+            if (!$request->has('gqr_usr_no')) {
+                $request->merge(['gqr_usr_no' => $self]);
+            } elseif ((int) $request->input('gqr_usr_no') !== $self) {
+                return $this->forbiddenEmployee();
+            }
+        }
+
         // 1. Validate
         $validated = $request->validate([
             'gqr_lemp_no' => 'required|integer|exists:lemplacement,lemp_no',
@@ -178,8 +195,11 @@ class GestQrController extends Controller
     // ----------------------------
     // 3️⃣ Show a single record
     // ----------------------------
-    public function show($lemp, $usr)
+    public function show(Request $request, $lemp, $usr)
     {
+        if (!$this->mayAccessEmployee($request, $usr)) {
+            return $this->forbiddenEmployee();
+        }
         $gestqr = GestQr::where('gqr_lemp_no', $lemp)
             ->where('gqr_usr_no', $usr)
             ->with(['lemplacement', 'user', 'product'])
@@ -211,8 +231,11 @@ class GestQrController extends Controller
     // ----------------------------
     // 4️⃣ Delete a record
     // ----------------------------
-    public function destroy($lemp, $usr, $no)
+    public function destroy(Request $request, $lemp, $usr, $no)
     {
+        if (!$this->mayAccessEmployee($request, $usr)) {
+            return $this->forbiddenEmployee();
+        }
         $deleted = GestQr::where('gqr_lemp_no', $lemp)
             ->where('gqr_usr_no', $usr)
             ->where('gqr_no', $no)

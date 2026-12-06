@@ -124,16 +124,19 @@ class InventorySyncTest extends ApiTestCase
 
     public function test_legacy_client_keeps_last_write_wins_on_legacy_lines(): void
     {
-        $this->api('POST', '/api/invontaies', $this->line())->assertStatus(201);
-        $this->api('POST', '/api/invontaies', $this->line(['inv_exp' => '11', 'inv_qte' => 11]))->assertStatus(200);
+        $this->allowLegacyClients();
+        $this->legacyApi('POST', '/api/invontaies', $this->line())->assertStatus(201);
+        $this->legacyApi('POST', '/api/invontaies', $this->line(['inv_exp' => '11', 'inv_qte' => 11]))->assertStatus(200);
         $this->assertEquals(11.0, (float) $this->serverLine()->inv_qte);
         $this->assertSame(2, (int) $this->serverLine()->inv_rev);
     }
 
     public function test_legacy_client_cannot_overwrite_a_revision_managed_line(): void
     {
+        $this->allowLegacyClients();
         $this->api('POST', '/api/invontaies', $this->line(['inv_uuid' => 'dev-a-1', 'inv_client_rev' => 1, 'inv_qte' => 9, 'inv_exp' => '9']))->assertStatus(201);
-        $this->api('POST', '/api/invontaies', $this->line(['inv_qte' => 1, 'inv_exp' => '1']))->assertStatus(409);
+        $this->legacyApi('POST', '/api/invontaies', $this->line(['inv_qte' => 1, 'inv_exp' => '1']))
+            ->assertStatus(409)->assertJsonPath('code', 'upgrade_required');
         $this->assertEquals(9.0, (float) $this->serverLine()->inv_qte);
     }
 
@@ -142,8 +145,8 @@ class InventorySyncTest extends ApiTestCase
         $this->api('POST', '/api/invontaies', $this->line(['inv_uuid' => 'dev-a-1', 'inv_client_rev' => 1]))->assertStatus(201);
         $invNo = $this->serverLine()->inv_no;
 
-        $this->api('POST', "/api/invontaies/{$invNo}", ['inv_exp' => '50', 'inv_qte' => 50])
-            ->assertStatus(200)->assertJsonPath('data.inv_exp', '50');
+        $this->asAdmin('POST', "/api/invontaies/{$invNo}", ['inv_exp' => '50', 'inv_qte' => 50])
+            ->assertStatus(200)->assertJsonPath('data.inv_exp', '50')->assertJsonPath('data.inv_corrected', true);
         $this->assertSame(2, (int) $this->serverLine()->inv_rev);
 
         // The phone edits its older copy (based on rev 1): must not erase the correction.
@@ -154,7 +157,7 @@ class InventorySyncTest extends ApiTestCase
 
     public function test_update_of_unknown_line_returns_404(): void
     {
-        $this->api('POST', '/api/invontaies/999', ['inv_exp' => '1'])->assertStatus(404);
+        $this->asAdmin('POST', '/api/invontaies/999', ['inv_exp' => '1'])->assertStatus(404);
     }
 
     public function test_invalid_inventory_data_returns_422_with_field_errors(): void

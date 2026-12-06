@@ -157,6 +157,17 @@ class ProductController extends Controller
     // Update product
     public function update(Request $request, $prd_no)
     {
+        // Employees may only record a product's QR value (mobile app);
+        // anything else is reserved to administrators.
+        if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)
+            && collect($request->except(['prd_qr']))->isNotEmpty()) {
+            return response()->json([
+                'status' => 'error',
+                'code' => 'admin_required',
+                'message' => 'Only the QR value of a product can be changed from the mobile application.',
+            ], 403);
+        }
+
         $product = Product::find($prd_no);
         if (!$product) {
             return response()->json(['message' => 'Product not found'], 404);

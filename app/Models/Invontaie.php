@@ -29,6 +29,8 @@ class Invontaie extends Model
     'inv_uuid',
     'inv_client_rev',
     'inv_updated_at',
+    'inv_corrected_at',
+    'inv_corrected_by',
   ];
 
   protected $casts = [
@@ -40,6 +42,9 @@ class Invontaie extends Model
     'inv_pntg_no' => 'integer',
     'inv_usr_no' => 'integer',
     'inv_prd_no' => 'string',
+    'inv_updated_at' => 'datetime',
+    'inv_corrected_at' => 'datetime',
+    'inv_corrected_by' => 'integer',
   ];
 
   public function user()
