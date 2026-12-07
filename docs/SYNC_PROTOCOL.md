@@ -13,15 +13,17 @@ the app repository, in `docs/SYNC.md`.
 | `APP_API_KEY` not set on the server | 500 | `server_api_key_missing` |
 
 The `message` text did not change, so older clients keep working. The key is
-compiled into the APK and is therefore **not** a user identity. The app repo's
-`SECURITY.md` describes moving to per-user Sanctum tokens.
+compiled into the APK and is therefore **not** a user identity: it only
+filters casual traffic. **Identity and permissions come from each employee's
+personal Sanctum token**: see [AUTH.md](AUTH.md).
 
 ## `POST /api/invontaies` — conflict-safe upsert
 
 Identity: `(inv_lemp_no, inv_pntg_no, inv_usr_no, inv_prd_no)`, that is
 emplacement + round + user + product.
 
-Request fields added by the new app (all optional, so older APKs keep working):
+Request fields added by the new app (optional for legacy clients; with a
+personal token `inv_uuid` and `inv_client_rev` are **required**):
 
 | Field | Meaning |
 |---|---|
@@ -42,21 +44,48 @@ Decision, taken inside a transaction with a row lock (`lockForUpdate`):
 3. Another writer and `base_rev == inv_rev`: applied. Response **200** `updated`.
 4. Otherwise the server answers **409** `code: stale_revision` with `data` set
    to the current line. The phone keeps its value and asks the employee.
-5. Legacy client (no `inv_uuid`): last-write-wins as before, **unless** a
-   revision-aware client wrote the line. In that case the server answers 409.
+5. Legacy client (no `inv_uuid`, only during the transition, see AUTH.md):
+   last-write-wins as before, **except**:
+   - the line was corrected by an administrator: **409** `correction_protected`;
+   - a revision-aware client wrote the line: **409** `upgrade_required`.
+
+Ownership: `inv_usr_no` must be the authenticated employee, otherwise
+**403** `forbidden_employee`. When it is missing, it is taken from the token.
+
+Busy database: deadlocks and lock timeouts are retried
+(`INVENTORY_WRITE_ATTEMPTS`, default 3). If the database stays busy the
+server answers **503** `code: busy` with `Retry-After`
+(`INVENTORY_BUSY_RETRY_AFTER`, default 2 s). Nothing was written; the phone
+waits and retries the same request.
 
 Device timestamps (`inv_date`) are never used to choose a winner.
 
 Validation now also checks that the emplacement, round, user and product
 exist. A deleted product gives **422** with `errors.inv_prd_no`.
+`inv_uuid` without `inv_client_rev` gives **422**. `inv_exp` must be a valid
+quantity expression (numbers with `.` or `,`, `+ - * / ^`, parentheses), and
+`inv_qte` must equal its value: otherwise **422** `invalid_expression` or
+`quantity_mismatch`. The phone and the server use the same grammar
+(`App\Services\QuantityExpression`).
 
 Every response's `data` contains `inv_no`, `inv_rev`, `inv_uuid`,
 `inv_client_rev` and the values. `GET /api/invontaies` also returns `inv_rev`.
 
-`POST /api/invontaies/{id}` (back-office correction) now really updates the
-line. Before, implicit binding never matched and nothing was saved. It accepts
-an optional `inv_qte`, increments `inv_rev` and clears `inv_uuid`, so a phone
-holding an older value gets a 409 instead of overwriting the correction.
+`POST /api/invontaies/{id}` (back-office correction, **administrators only**)
+updates the line, increments `inv_rev`, clears `inv_uuid`, and marks the line
+corrected (`inv_corrected_at`, `inv_corrected_by`). Rules:
+
+- `inv_exp` alone: `inv_qte` is recalculated from it;
+- `inv_exp` + `inv_qte`: they must match (else 422);
+- `inv_qte` alone: `inv_exp` becomes that number;
+- invalid expression: 422, nothing changed;
+- optional `base_rev`: 409 if the line changed since the administrator
+  loaded it.
+
+A phone holding an older value then gets a 409 instead of overwriting the
+correction, and an old APK gets `correction_protected`. Responses and
+`GET /api/invontaies` include `inv_updated_at`, `inv_corrected` and
+`inv_corrected_at`.
 
 ## `POST /api/gestqr`
 
@@ -72,25 +101,10 @@ holding an older value gets a 409 instead of overwriting the correction.
 
 ## Deployment
 
-1. Back up the database:
-   `mysqldump --single-transaction <db> > backup_$(date +%F).sql`
-2. Deploy the code, then run `composer install --no-dev --optimize-autoloader`.
-3. Run `php artisan migrate --force`. The migrations only add things:
-   - `2026_12_06_000001` creates `pointage` / `invontaie` **only if missing**,
-     which applies to fresh installs. Production tables are not touched.
-   - `2026_12_06_000002` adds the revision columns and an `inv_uuid` index.
-     It adds the unique identity index only if no duplicate lines exist. If
-     there are duplicates, it logs a warning in `storage/logs/laravel.log`,
-     skips the index and deletes nothing.
-4. Clear the caches: `php artisan config:clear && php artisan route:clear`,
-   or the matching `:cache` commands in production.
+See [AUTH.md](AUTH.md) for the full deployment sequence, which includes
+personal tokens, roles, the legacy transition switch and duplicate handling.
 
-Order: deploy the server **before** distributing the new APK. Either order is
-safe for the data: the new APK works against the old server with
-last-write-wins, and old APKs work against the new server. Conflict
-protection is only active once both are updated.
-
-To check for duplicates before migrating:
+Check for duplicate identities before migrating:
 
 ```sql
 SELECT inv_lemp_no, inv_pntg_no, inv_usr_no, inv_prd_no, COUNT(*) n
@@ -103,6 +117,16 @@ FROM invontaie GROUP BY 1,2,3,4 HAVING n > 1;
 php artisan test        # SQLite in memory (phpunit.xml)
 ```
 
-`tests/Feature/InventorySyncTest.php`, `GestQrSyncTest.php` and
-`ApiKeyTest.php` cover these rules. The suite was also run against MariaDB
-10.11.
+The rules are covered by these tests:
+
+- `tests/Feature/InventorySyncTest.php`
+- `SyncAuditTest.php`
+- `AuthTest.php`
+- `DeadlockRetryTest.php`
+- `DuplicateIdentityTest.php`
+- `GestQrSyncTest.php`
+- `ApiKeyTest.php`
+- `tests/Unit/QuantityExpressionTest.php`
+
+The migrations and concurrency were also checked on MariaDB 10.11 with
+production-like data (see AUTH.md).

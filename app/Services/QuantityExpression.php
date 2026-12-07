@@ -113,7 +113,7 @@ class QuantityExpression
             $this->i++;
             return $v;
         }
-        if (!preg_match('/\G(\d+(?:[.,]\d+)?|[.,]\d+)/', $this->s, $m, 0, $this->i)) {
+        if (!preg_match('/\G(\d+(?:[.,]\d*)?|[.,]\d+)/', $this->s, $m, 0, $this->i)) {
             throw new \UnexpectedValueException('number expected');
         }
         $this->i += strlen($m[1]);
