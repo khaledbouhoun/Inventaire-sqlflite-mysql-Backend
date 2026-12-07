@@ -31,6 +31,9 @@ class Invontaie extends Model
     'inv_updated_at',
     'inv_corrected_at',
     'inv_corrected_by',
+    'inv_deleted_at',
+    'inv_deleted_by',
+    'inv_seq',
   ];
 
   protected $casts = [
@@ -45,6 +48,9 @@ class Invontaie extends Model
     'inv_updated_at' => 'datetime',
     'inv_corrected_at' => 'datetime',
     'inv_corrected_by' => 'integer',
+    'inv_deleted_at' => 'datetime',
+    'inv_deleted_by' => 'integer',
+    'inv_seq' => 'integer',
   ];
 
   public function user()

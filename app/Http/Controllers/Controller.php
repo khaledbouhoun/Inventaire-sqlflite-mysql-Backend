@@ -46,4 +46,43 @@ abstract class Controller
             'message' => 'These records belong to another employee.',
         ], 403);
     }
+
+    /**
+     * Deleting a product, emplacement or round that inventory lines or QR
+     * records still use would orphan the lines (they then synchronized with
+     * an empty identity and were dropped from the phones) or cascade-delete
+     * the employees' QR records. Such deletions are refused (409 in_use)
+     * until the references are dealt with explicitly. Deleted inventory
+     * lines (tombstones) do not count.
+     *
+     * @param array<string,string> $references table => column
+     */
+    protected function refusalIfInUse(string $what, array $references, $value)
+    {
+        $counts = [];
+        foreach ($references as $table => $column) {
+            if (!\Illuminate\Support\Facades\Schema::hasTable($table) || !\Illuminate\Support\Facades\Schema::hasColumn($table, $column)) {
+                continue;
+            }
+            $q = \Illuminate\Support\Facades\DB::table($table)->where($column, $value);
+            if ($table === 'invontaie' && \Illuminate\Support\Facades\Schema::hasColumn('invontaie', 'inv_deleted_at')) {
+                $q->whereNull('inv_deleted_at');
+            }
+            $n = $q->count();
+            if ($n > 0) {
+                $counts[$table] = $n;
+            }
+        }
+        if ($counts === []) {
+            return null;
+        }
+        $labels = ['invontaie' => 'inventory line(s)', 'gestqr' => 'QR record(s)', 'users' => 'user(s)'];
+        $parts = array_map(fn ($t) => $counts[$t] . ' ' . $labels[$t], array_keys($counts));
+        return response()->json([
+            'status' => 'error',
+            'code' => 'in_use',
+            'message' => "This {$what} is still used by " . implode(', ', $parts) . '. Nothing was deleted.',
+            'usage' => $counts,
+        ], 409);
+    }
 }

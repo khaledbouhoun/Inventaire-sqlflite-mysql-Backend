@@ -109,10 +109,12 @@ Route::middleware('api.key')->group(function () {
     // -------------------------------
     Route::prefix('invontaies')->group(function () {
       Route::get('/', [InvontaieController::class, 'index']);
+      Route::get('/changes', [InvontaieController::class, 'changes']);
       Route::post('/', [InvontaieController::class, 'store']);
       Route::get('/{id}', [InvontaieController::class, 'show']);
       Route::middleware('admin')->group(function () {
         Route::post('/{id}', [InvontaieController::class, 'update']);
+        Route::post('/{id}/restore', [InvontaieController::class, 'restore']);
         Route::delete('/{id}', [InvontaieController::class, 'destroy']);
       });
     });

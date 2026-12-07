@@ -220,6 +220,9 @@ class ProductController extends Controller
         if (!$product) {
             return response()->json(['message' => 'Product not found'], 404);
         }
+        if ($inUse = $this->refusalIfInUse('product', ['invontaie' => 'inv_prd_no', 'gestqr' => 'gqr_prd_no'], $prd_no)) {
+            return $inUse;
+        }
 
         $product->delete();
         return response()->json(['message' => 'Product deleted successfully']);

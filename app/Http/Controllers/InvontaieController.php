@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Invontaie;
 use App\Services\InventoryWriter;
 use App\Services\QuantityExpression;
+use App\Services\SyncSequence;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -24,13 +25,16 @@ class InvontaieController extends Controller
             ->leftJoin('products as pr', 'pr.prd_no', '=', 'i.inv_prd_no')
             ->select([
                 'i.inv_no',
-                'l.lemp_no as inv_lemp_no',
+                // Identity comes from the line itself: a LEFT JOIN on a deleted
+                // product/emplacement/round returned NULL here, and the phones
+                // then dropped the line from their copy.
+                'i.inv_lemp_no',
                 'l.lemp_nom as inv_lemp_nom',
-                'p.pntg_no as inv_pntg_no',
+                'i.inv_pntg_no',
                 'p.pntg_nom as inv_pntg_nom',
-                'u.usr_no as inv_usr_no',
+                'i.inv_usr_no',
                 'u.usr_nom as inv_usr_nom',
-                'pr.prd_no as inv_prd_no',
+                'i.inv_prd_no',
                 'pr.prd_nom as inv_prd_nom',
                 'i.inv_exp',
                 'i.inv_qte',
@@ -38,7 +42,9 @@ class InvontaieController extends Controller
                 'i.inv_date',
                 'i.inv_updated_at',
                 'i.inv_corrected_at',
-            ]);
+                'i.inv_seq',
+            ])
+            ->whereNull('i.inv_deleted_at');
 
         // Employees only ever see their own lines (administrators: all).
         if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)) {
@@ -80,16 +86,95 @@ class InvontaieController extends Controller
             $r->inv_updated_at = $r->inv_updated_at === null ? null : Carbon::parse($r->inv_updated_at)->toIso8601String();
             $r->inv_corrected = $r->inv_corrected_at !== null;
             $r->inv_corrected_at = $r->inv_corrected_at === null ? null : Carbon::parse($r->inv_corrected_at)->toIso8601String();
+            $r->inv_seq = $r->inv_seq === null ? null : (int) $r->inv_seq;
         }
 
         return response()->json($rows);
+    }
+
+    // ----------------------------
+    // Change feed (sync cursor): GET /api/invontaies/changes?since=N&limit=M
+    // ----------------------------
+    //
+    // Every write and every deletion gives the line a new, strictly
+    // increasing inv_seq (App\Services\SyncSequence). This returns the lines
+    // changed after `since`, oldest change first, deletions included as
+    // tombstones (inv_deleted = true). The client stores `next_since` only
+    // after it has applied the page, so an interrupted sync resumes where it
+    // stopped and a phone offline for months still receives every deletion
+    // (tombstones are kept; see docs/SYNC_PROTOCOL.md).
+    public function changes(Request $request)
+    {
+        $validated = $request->validate([
+            'since' => 'nullable|integer|min:0',
+            'limit' => 'nullable|integer|min:1|max:1000',
+            'usr_no' => 'nullable|integer',
+        ]);
+        $since = (int) ($validated['since'] ?? 0);
+        $limit = (int) ($validated['limit'] ?? 500);
+
+        $query = DB::table('invontaie as i')
+            ->leftJoin('lemplacement as l', 'l.lemp_no', '=', 'i.inv_lemp_no')
+            ->leftJoin('pointage as p', 'p.pntg_no', '=', 'i.inv_pntg_no')
+            ->leftJoin('users as u', 'u.usr_no', '=', 'i.inv_usr_no')
+            ->leftJoin('products as pr', 'pr.prd_no', '=', 'i.inv_prd_no')
+            ->select([
+                'i.inv_no', 'i.inv_lemp_no', 'l.lemp_nom as inv_lemp_nom', 'i.inv_pntg_no', 'p.pntg_nom as inv_pntg_nom',
+                'i.inv_usr_no', 'u.usr_nom as inv_usr_nom', 'i.inv_prd_no', 'pr.prd_nom as inv_prd_nom',
+                'i.inv_exp', 'i.inv_qte', 'i.inv_rev', 'i.inv_date', 'i.inv_updated_at', 'i.inv_corrected_at',
+                'i.inv_deleted_at', 'i.inv_seq',
+            ])
+            ->where('i.inv_seq', '>', $since)
+            ->orderBy('i.inv_seq')
+            ->limit($limit + 1);
+
+        if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)) {
+            $self = (int) $this->actor($request)->getKey();
+            if (isset($validated['usr_no']) && (int) $validated['usr_no'] !== $self) {
+                return $this->forbiddenEmployee();
+            }
+            $query->where('i.inv_usr_no', $self);
+        } elseif (isset($validated['usr_no'])) {
+            $query->where('i.inv_usr_no', (int) $validated['usr_no']);
+        }
+
+        $rows = $query->get();
+        $hasMore = $rows->count() > $limit;
+        $rows = $rows->take($limit)->values();
+
+        $data = $rows->map(fn ($r) => [
+            'inv_no' => (int) $r->inv_no,
+            'inv_lemp_no' => (int) $r->inv_lemp_no,
+            'inv_lemp_nom' => $r->inv_lemp_nom,
+            'inv_pntg_no' => (int) $r->inv_pntg_no,
+            'inv_pntg_nom' => $r->inv_pntg_nom,
+            'inv_usr_no' => (int) $r->inv_usr_no,
+            'inv_usr_nom' => $r->inv_usr_nom,
+            'inv_prd_no' => (string) $r->inv_prd_no,
+            'inv_prd_nom' => $r->inv_prd_nom,
+            'inv_exp' => $r->inv_exp,
+            'inv_qte' => $r->inv_qte === null ? null : (float) $r->inv_qte,
+            'inv_rev' => $r->inv_rev === null ? 1 : (int) $r->inv_rev,
+            'inv_date' => $r->inv_date === null ? null : Carbon::parse($r->inv_date)->format('Y-m-d H:i:s'),
+            'inv_updated_at' => $r->inv_updated_at === null ? null : Carbon::parse($r->inv_updated_at)->toIso8601String(),
+            'inv_corrected' => $r->inv_corrected_at !== null,
+            'inv_deleted' => $r->inv_deleted_at !== null,
+            'inv_deleted_at' => $r->inv_deleted_at === null ? null : Carbon::parse($r->inv_deleted_at)->toIso8601String(),
+            'inv_seq' => (int) $r->inv_seq,
+        ]);
+
+        return response()->json([
+            'data' => $data,
+            'next_since' => $data->isEmpty() ? $since : $data->last()['inv_seq'],
+            'has_more' => $hasMore,
+        ]);
     }
 
 
     public function filtering(Request $request)
     {
         // 1. Get all distinct pointage IDs used in this location
-        $pointageQuery = Invontaie::query();
+        $pointageQuery = Invontaie::query()->whereNull('inv_deleted_at');
         if ($request->filled('lemp_no')) {
             $pointageQuery->where('inv_lemp_no', $request->lemp_no);
         }
@@ -110,6 +195,7 @@ class InvontaieController extends Controller
         // 3. Main query
         $query = Invontaie::query()
             ->selectRaw($selectRaw)
+            ->whereNull('inv_deleted_at')
             ->groupBy('inv_prd_no')
             ->with('product');
 
@@ -171,6 +257,8 @@ class InvontaieController extends Controller
             // An edit id without its edit counter cannot be checked: refused.
             'inv_client_rev' => 'nullable|required_with:inv_uuid|integer|min:1',
             'base_rev' => 'nullable|integer|min:0',
+            // Server number (inv_no) of the line the phone's copy came from.
+            'base_no' => 'nullable|integer|min:1',
         ]);
 
         if ($invalid = $this->checkQuantity($validated['inv_exp'], (float) $validated['inv_qte'])) {
@@ -186,9 +274,19 @@ class InvontaieController extends Controller
             throw $e;
         }
 
+        if ($outcome === InventoryWriter::DELETED) {
+            return $this->deletedAnswer($line, $validated);
+        }
+
         $data = $this->presentLine($line);
 
         return match ($outcome) {
+            InventoryWriter::RESTORED => response()->json([
+                'status' => 'success',
+                'code' => 'restored',
+                'message' => 'The deleted inventory line was restored with your value.',
+                'data' => $data,
+            ], 200),
             InventoryWriter::CREATED => response()->json([
                 'status' => 'success',
                 'code' => 'created',
@@ -263,6 +361,34 @@ class InvontaieController extends Controller
         ], 503)->header('Retry-After', (string) $after);
     }
 
+    /**
+     * 409 deleted_on_server: the line was deleted on the server. With a
+     * tombstone, `data` carries its revision (send it as base_rev to restore
+     * the line with your value); without one (deleted outside the API),
+     * inv_rev is null and base_rev = 0 recreates it.
+     */
+    private function deletedAnswer(?Invontaie $line, array $identity)
+    {
+        $data = $line ? $this->presentLine($line) : [
+            'inv_no' => null,
+            'inv_lemp_no' => (int) $identity['inv_lemp_no'],
+            'inv_pntg_no' => (int) $identity['inv_pntg_no'],
+            'inv_usr_no' => (int) $identity['inv_usr_no'],
+            'inv_prd_no' => (string) $identity['inv_prd_no'],
+            'inv_exp' => null,
+            'inv_qte' => null,
+            'inv_rev' => null,
+            'inv_deleted' => true,
+            'inv_deleted_at' => null,
+        ];
+        return response()->json([
+            'status' => 'error',
+            'code' => 'deleted_on_server',
+            'message' => 'This inventory line was deleted on the server. Your value was not saved.',
+            'data' => $data,
+        ], 409);
+    }
+
     private function presentLine(Invontaie $line): array
     {
         return [
@@ -280,6 +406,9 @@ class InvontaieController extends Controller
             'inv_updated_at' => $line->inv_updated_at?->toIso8601String(),
             'inv_corrected' => $line->inv_corrected_at !== null,
             'inv_corrected_at' => $line->inv_corrected_at?->toIso8601String(),
+            'inv_deleted' => $line->inv_deleted_at !== null,
+            'inv_deleted_at' => $line->inv_deleted_at?->toIso8601String(),
+            'inv_seq' => $line->inv_seq === null ? null : (int) $line->inv_seq,
         ];
     }
 
@@ -291,7 +420,7 @@ class InvontaieController extends Controller
     {
         $invontaie = Invontaie::find($id);
 
-        if (!$invontaie) {
+        if (!$invontaie || $invontaie->inv_deleted_at !== null) {
             return response()->json(['message' => 'Invontaie not found'], 404);
         }
         if (!$this->mayAccessEmployee($request, $invontaie->inv_usr_no)) {
@@ -343,6 +472,9 @@ class InvontaieController extends Controller
                 if (!$line) {
                     return null;
                 }
+                if ($line->inv_deleted_at !== null) {
+                    return ['deleted', $line];
+                }
                 $rev = (int) ($line->inv_rev ?? 1);
                 if (isset($validated['base_rev']) && (int) $validated['base_rev'] !== $rev) {
                     return ['conflict', $line];
@@ -356,9 +488,87 @@ class InvontaieController extends Controller
                     'inv_updated_at' => now(),
                     'inv_corrected_at' => now(),
                     'inv_corrected_by' => $adminNo,
+                    'inv_seq' => SyncSequence::next(),
                 ]);
                 $line->save();
                 return ['updated', $line->fresh()];
+            }, max(1, (int) config('inventory.write_attempts', 3)));
+        } catch (\Throwable $e) {
+            if (app(InventoryWriter::class)->isBusy($e)) {
+                return $this->busy();
+            }
+            throw $e;
+        }
+
+        if ($result === null) {
+            return response()->json(['message' => 'Invontaie not found'], 404);
+        }
+        [$outcome, $line] = $result;
+        if ($outcome === 'deleted') {
+            return response()->json([
+                'status' => 'error',
+                'code' => 'deleted_on_server',
+                'message' => 'This line was deleted. Restore it first.',
+                'data' => $this->presentLine($line),
+            ], 409);
+        }
+        if ($outcome === 'conflict') {
+            return response()->json([
+                'status' => 'error',
+                'code' => 'stale_revision',
+                'message' => 'The line changed since you opened it.',
+                'data' => $this->presentLine($line),
+            ], 409);
+        }
+
+        return response()->json([
+            'message' => 'Invontaie exp updated successfully',
+            'code' => 'corrected',
+            'data' => $this->presentLine($line),
+        ], 200);
+    }
+
+    // ----------------------------
+    // 5️⃣ Delete a Invontaie
+    // ----------------------------
+    // ----------------------------
+    // Delete (administrators): the line becomes a tombstone
+    // ----------------------------
+    //
+    // Never a physical DELETE: the tombstone (inv_deleted_at, new inv_rev and
+    // inv_seq) is what tells every phone, even one offline for weeks, that
+    // the line is gone, and what stops an outdated copy from recreating it.
+    // Optional base_rev: refuse (409) if the line changed since the
+    // administrator looked at it. Repeating the call is harmless.
+    public function destroy(Request $request, $id)
+    {
+        $validated = $request->validate(['base_rev' => 'nullable|integer|min:1']);
+        $adminNo = $this->actor($request)?->getKey();
+
+        try {
+            $result = DB::transaction(function () use ($id, $validated, $adminNo) {
+                $line = Invontaie::lockForUpdate()->find($id);
+                if (!$line) {
+                    return null;
+                }
+                if ($line->inv_deleted_at !== null) {
+                    return ['already_deleted', $line];
+                }
+                $rev = (int) ($line->inv_rev ?? 1);
+                if (isset($validated['base_rev']) && (int) $validated['base_rev'] !== $rev) {
+                    return ['conflict', $line];
+                }
+                $line->fill([
+                    'inv_deleted_at' => now(),
+                    'inv_deleted_by' => $adminNo,
+                    'inv_rev' => $rev + 1,
+                    'inv_uuid' => null,
+                    'inv_client_rev' => null,
+                    'inv_updated_at' => now(),
+                    'inv_seq' => SyncSequence::next(),
+                ]);
+                $line->save();
+                return ['deleted', $line->fresh()];
             }, max(1, (int) config('inventory.write_attempts', 3)));
         } catch (\Throwable $e) {
             if (app(InventoryWriter::class)->isBusy($e)) {
@@ -381,28 +591,42 @@ class InvontaieController extends Controller
         }
 
         return response()->json([
-            'message' => 'Invontaie exp updated successfully',
-            'code' => 'corrected',
+            'status' => 'success',
+            'code' => $outcome,
+            'message' => 'Invontaie deleted successfully',
             'data' => $this->presentLine($line),
-        ], 200);
+        ]);
     }
 
-    // ----------------------------
-    // 5️⃣ Delete a Invontaie
-    // ----------------------------
-    public function destroy($id)
+    // POST /api/invontaies/{id}/restore (administrators): undo a deletion.
+    // The value is the one the line had when it was deleted.
+    public function restore(Request $request, $id)
     {
-        $invontaie = Invontaie::find($id);
-
-        if (!$invontaie) {
+        try {
+            $line = DB::transaction(function () use ($id) {
+                $line = Invontaie::lockForUpdate()->find($id);
+                if (!$line || $line->inv_deleted_at === null) {
+                    return $line;
+                }
+                $line->fill([
+                    'inv_deleted_at' => null,
+                    'inv_deleted_by' => null,
+                    'inv_rev' => (int) ($line->inv_rev ?? 1) + 1,
+                    'inv_updated_at' => now(),
+                    'inv_seq' => SyncSequence::next(),
+                ]);
+                $line->save();
+                return $line->fresh();
+            }, max(1, (int) config('inventory.write_attempts', 3)));
+        } catch (\Throwable $e) {
+            if (app(InventoryWriter::class)->isBusy($e)) {
+                return $this->busy();
+            }
+            throw $e;
+        }
+        if (!$line) {
             return response()->json(['message' => 'Invontaie not found'], 404);
         }
-
-        $invontaie->delete();
-
-        return response()->json([
-            'status' => 'success',
-            'message' => 'Invontaie deleted successfully'
-        ]);
+        return response()->json(['status' => 'success', 'code' => 'restored', 'data' => $this->presentLine($line)]);
     }
 }

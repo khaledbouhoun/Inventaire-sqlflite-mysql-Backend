@@ -15,7 +15,12 @@ use Illuminate\Support\Facades\DB;
  *  - the server owns the revision `inv_rev`; device clocks never decide;
  *  - a revision-aware client sends inv_uuid + inv_client_rev (+ base_rev);
  *  - legacy clients (no inv_uuid) may only write lines that no up-to-date
- *    client wrote and no administrator corrected.
+ *    client wrote and no administrator corrected;
+ *  - a deleted line is a tombstone: no upload revives it unless the client
+ *    proves it saw the deletion (base_rev = the tombstone's revision); a
+ *    client whose copy came from the server (base_rev >= 1) never recreates a
+ *    line that is missing entirely (deleted outside the API) unless it sends
+ *    base_rev = 0, its explicit "recreate" decision.
  *
  * The decision runs in a transaction holding a row lock; deadlocks and lock
  * timeouts are retried (inventory.write_attempts) before being reported to
@@ -31,9 +36,13 @@ class InventoryWriter
     public const CONFLICT = 'conflict';
     public const CORRECTION_PROTECTED = 'correction_protected';
     public const UPGRADE_REQUIRED = 'upgrade_required';
+    /** The line was deleted on the server (tombstone, or row gone). */
+    public const DELETED = 'deleted';
+    /** A tombstone revived by an explicit "keep my value" decision. */
+    public const RESTORED = 'restored';
 
     /**
-     * @return array{0: string, 1: Invontaie}
+     * @return array{0: string, 1: ?Invontaie} (null only for DELETED of a missing row)
      * @throws QueryException when the database stays busy (see isBusy())
      */
     public function apply(array $v): array
@@ -81,6 +90,8 @@ class InventoryWriter
         $clientRev = $revisionAware ? (int) $v['inv_client_rev'] : null;
 
         $existing = $this->lockLine($identity);
+        $baseRev = array_key_exists('base_rev', $v) && $v['base_rev'] !== null ? (int) $v['base_rev'] : null;
+        $baseNo = array_key_exists('base_no', $v) && $v['base_no'] !== null ? (int) $v['base_no'] : null;
 
         $values = [
             'inv_exp' => $v['inv_exp'],
@@ -91,14 +102,42 @@ class InventoryWriter
         ];
 
         if (!$existing) {
+            if ($revisionAware && $baseRev !== null && $baseRev > 0) {
+                // The phone's copy came from the server (it knows revision
+                // $baseRev) but the line no longer exists: it was deleted
+                // outside the API. Recreating it needs base_rev = 0.
+                return [self::DELETED, null];
+            }
             $line = Invontaie::create($identity + $values + [
                 'inv_date' => $v['inv_date'] ?? now(),
                 'inv_rev' => 1,
+                'inv_seq' => SyncSequence::next(),
             ]);
             return [self::CREATED, $line->fresh()];
         }
 
         $currentRev = (int) ($existing->inv_rev ?? 1);
+
+        if ($existing->inv_deleted_at !== null) {
+            if ($revisionAware && $baseRev === $currentRev) {
+                // The employee saw the deletion and chose to keep their value.
+                $existing->fill($values + [
+                    'inv_rev' => $currentRev + 1,
+                    'inv_seq' => SyncSequence::next(),
+                    'inv_deleted_at' => null,
+                    'inv_deleted_by' => null,
+                ]);
+                $existing->save();
+                return [self::RESTORED, $existing->fresh()];
+            }
+            return [self::DELETED, $existing];
+        }
+
+        if ($revisionAware && $baseNo !== null && $baseNo !== (int) $existing->inv_no) {
+            // The line the phone saw was deleted and another one took its
+            // identity since: the phone's revision numbers mean nothing here.
+            return [self::CONFLICT, $existing];
+        }
 
         if ($revisionAware) {
             $sameWriter = $existing->inv_uuid !== null && hash_equals((string) $existing->inv_uuid, (string) $uuid);
@@ -110,8 +149,7 @@ class InventoryWriter
                     return [self::REPLAYED, $existing];
                 }
             } else {
-                $baseRev = $v['base_rev'] ?? null;
-                if ($baseRev === null || (int) $baseRev !== $currentRev) {
+                if ($baseRev === null || $baseRev !== $currentRev) {
                     return [self::CONFLICT, $existing];
                 }
             }
@@ -124,7 +162,7 @@ class InventoryWriter
             return [self::UPGRADE_REQUIRED, $existing];
         }
 
-        $existing->fill($values + ['inv_rev' => $currentRev + 1]);
+        $existing->fill($values + ['inv_rev' => $currentRev + 1, 'inv_seq' => SyncSequence::next()]);
         $existing->save();
         return [self::UPDATED, $existing->fresh()];
     }

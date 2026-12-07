@@ -87,6 +87,10 @@ class PointageController extends Controller
             return response()->json(['message' => 'Pointage not found'], 404);
         }
 
+        if ($inUse = $this->refusalIfInUse('round', ['invontaie' => 'inv_pntg_no', 'users' => 'usr_pntg'], $id)) {
+            return $inUse;
+        }
+
         $pointage->delete();
 
         return response()->json([

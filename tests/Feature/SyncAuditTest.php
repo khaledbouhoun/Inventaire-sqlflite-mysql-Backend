@@ -297,7 +297,9 @@ class SyncAuditTest extends ApiTestCase
         $this->asEmployee(8, 'DELETE', "/api/invontaies/{$id}")->assertStatus(403, 'not even their own line');
         $this->assertSame(1, DB::table('invontaie')->count());
         $this->asAdmin('DELETE', "/api/invontaies/{$id}")->assertStatus(200);
-        $this->assertSame(0, DB::table('invontaie')->count());
+        // Kept as a tombstone (remote deletion protocol), hidden from lists.
+        $this->assertNotNull(DB::table('invontaie')->where('inv_no', $id)->value('inv_deleted_at'));
+        $this->asAdmin('GET', '/api/invontaies')->assertStatus(200)->assertJsonCount(0);
     }
 
     public function test_non_admins_cannot_perform_administrative_actions(): void
