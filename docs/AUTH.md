@@ -90,6 +90,9 @@ php artisan inventory:set-role <usr_nom> admin
 
 ## Deployment sequence
 
+The complete step-by-step procedure, with backup, checks and rollback, is
+in `docs/DEPLOYMENT_RUNBOOK.md`.
+
 The order matters, so that no phone ever has to be uninstalled. **Do not
 roll back migrations.** They only add columns, tables and indexes, and a
 rollback is never needed to recover.
@@ -111,7 +114,9 @@ rollback is never needed to recover.
    - `2026_12_07_000003`: `inv_corrected_at`, `inv_corrected_by`;
    - `2026_12_07_000004`: the unique identity index, **only if there are no
      duplicates**. Otherwise it logs a warning, skips the index and changes
-     no row.
+     no row;
+   - `2026_12_08_000001`: widens `products.prd_qr` to `TEXT utf8mb4` when the
+     production column is shorter (see `docs/PRODUCTS_ENCODING.md`).
 6. Clear and rebuild the caches: `php artisan config:cache && php artisan route:cache`.
 7. **Create the administrators**:
    `php artisan inventory:set-role <name> admin`.
