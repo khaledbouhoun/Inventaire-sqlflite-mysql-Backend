@@ -99,6 +99,107 @@ correction, and an old APK gets `correction_protected`. Responses and
   the list is empty. The contract is unchanged; the app treats it as an empty
   list.
 
+## Deletions, tombstones and the change feed
+
+MySQL is the source of truth. A phone's SQLite copy never overrides a newer
+server state, and a deletion made on the server reaches every phone.
+
+### Tombstones (migration `2026_12_09_000001`)
+
+`DELETE /api/invontaies/{id}` (administrator) does **not** remove the row.
+It sets `inv_deleted_at` / `inv_deleted_by`, increments `inv_rev` and gives
+the row a new `inv_seq`. The row keeps its identity, its last quantity and
+its `inv_uuid`.
+
+* Lists (`index`, `filtering`) and `show` hide tombstones (`show` → 404).
+* `DELETE` is idempotent: a second call answers 200 `code: already_deleted`.
+  An optional `base_rev` refuses the deletion of a line that changed since
+  the administrator saw it (409 `stale_revision`).
+* `POST /api/invontaies/{id}/restore` (administrator) restores a tombstone.
+* Tombstones are kept forever (no purge). A phone that stays offline for
+  months still receives every deletion. Purging would need a retention
+  window plus a forced full resync of older cursors; it is not implemented.
+
+### Change sequence
+
+`sync_sequences` holds one counter row (`invontaie`). Every write of a line
+(create, update, correction, deletion, restore) takes the next value **inside
+its transaction** and stores it in `inv_seq`. The counter row lock
+serializes these commits, so a value is visible only after every smaller
+value is visible. A reader that remembers "the largest `inv_seq` I have
+seen" therefore never skips a change. This was checked with 16 concurrent
+writers and a concurrent reader on MariaDB: 0 duplicate values, 0 missed
+changes.
+
+Cost: writes to inventory lines are serialized on that row. Each transaction
+is short (one row), so this is acceptable at the current volume.
+
+### `GET /api/invontaies/changes?since=<n>&limit=<m>`
+
+Returns the lines with `inv_seq > since`, ordered by `inv_seq`, **tombstones
+included**:
+
+```json
+{ "data": [ { "inv_no": 12, "inv_rev": 3, "inv_seq": 901, "inv_deleted": true, ... } ],
+  "next_since": 901, "has_more": false }
+```
+
+* `limit`: 1–1000, default 500.
+* Employee token: only their own lines. Administrator: all lines, or one
+  employee with `usr_no`.
+* `next_since` is the `inv_seq` of the last row returned (or `since` if
+  none). The client stores it **after** it has applied the page.
+
+### Writer rules for deletions (`InventoryWriter::decide`)
+
+| Server state | Request | Answer |
+|---|---|---|
+| Tombstone | revision-aware, `base_rev` = tombstone `inv_rev` | line restored with the new value, 200 `code: restored` |
+| Tombstone | anything else (older `base_rev`, replay, legacy client) | 409 `code: deleted_on_server`, `server` = tombstone |
+| No line | revision-aware, `base_rev > 0` **and** `base_no` | 409 `deleted_on_server`, `server.inv_rev: null` (deleted outside the API) |
+| No line | `base_rev` null or 0, or no `base_no` | created, 201 |
+| Live line, `inv_no ≠ base_no` | revision-aware | 409 `stale_revision` (the line was deleted and replaced) |
+
+`base_no` is the server `inv_no` the phone last saw. It is required for the
+"no line" rule because phones migrated from 1.0.0 carry `inv_rev = 1` on
+records that were never uploaded.
+
+A phone that wants to keep its value after a deletion sends the tombstone's
+`inv_rev` as `base_rev` (or `base_rev = 0` after a deletion outside the API).
+That is an explicit user decision; nothing is recreated automatically.
+
+### Catalog deletions: 409 `in_use`
+
+Deleting a product, an emplacement or a round that is still referenced is
+refused, and nothing is changed:
+
+```json
+{ "status": "error", "code": "in_use", "message": "...", "usage": { "invontaie": 4, "gestqr": 1 } }
+```
+
+| Item | References counted |
+|---|---|
+| Product | live inventory lines, QR records |
+| Emplacement | live inventory lines, QR records, users (`usr_lemp`) |
+| Round | live inventory lines, users (`usr_pntg`) |
+
+Before this change, a product deletion cascade-deleted its QR records and
+left orphaned inventory lines whose identity disappeared from the lists.
+
+### Known limits
+
+* A row deleted by hand in SQL has no tombstone. The feed cannot announce
+  it. It is detected when a phone uploads an edit with `base_no` (409
+  `deleted_on_server`), or when the phone refreshes that inventory screen.
+  **Delete lines through the API (or the back-office), not in SQL.**
+* A first upload that was never confirmed (no `base_no` yet) and is replayed
+  after a hard SQL delete is created again. With tombstones this cannot
+  happen.
+* QR records (`gestqr`) and product QR values have no tombstones.
+* Phones 1.0.0 and 1.1.0 do not read the feed. A deleted line stays on those
+  phones until the screen is refreshed; their edits to it are refused with
+  409 and stay visible as failed.
+
 ## Deployment
 
 See [AUTH.md](AUTH.md) for the full deployment sequence, which includes
@@ -126,6 +227,7 @@ The rules are covered by these tests:
 - `DuplicateIdentityTest.php`
 - `GestQrSyncTest.php`
 - `ApiKeyTest.php`
+- `RemoteDeletionTest.php` (tombstones, feed, restore, `in_use`)
 - `tests/Unit/QuantityExpressionTest.php`
 
 The migrations and concurrency were also checked on MariaDB 10.11 with

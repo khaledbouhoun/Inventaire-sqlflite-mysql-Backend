@@ -110,16 +110,25 @@ class RemoteDeletionTest extends ApiTestCase
 
     public function test_line_deleted_outside_the_api_is_detected_and_only_recreated_explicitly(): void
     {
-        $this->confirmed120();
+        $no = $this->confirmed120();
         DB::table('invontaie')->delete(); // manual SQL delete: no tombstone
 
-        $this->api('POST', '/api/invontaies', $this->line(['inv_exp' => '130', 'inv_qte' => 130, 'inv_client_rev' => 3, 'base_rev' => 2]))
+        $this->api('POST', '/api/invontaies', $this->line(['inv_exp' => '130', 'inv_qte' => 130, 'inv_client_rev' => 3, 'base_rev' => 2, 'base_no' => $no]))
             ->assertStatus(409)->assertJsonPath('code', 'deleted_on_server')
             ->assertJsonPath('data.inv_rev', null)->assertJsonPath('data.inv_prd_no', 'P1');
         $this->assertSame(0, DB::table('invontaie')->count());
 
         // Explicit "recreate" decision: base_rev = 0.
         $this->api('POST', '/api/invontaies', $this->line(['inv_exp' => '130', 'inv_qte' => 130, 'inv_client_rev' => 4, 'base_rev' => 0]))
+            ->assertCreated()->assertJsonPath('data.inv_rev', 1);
+    }
+
+    public function test_row_migrated_from_an_old_apk_without_server_number_is_still_created(): void
+    {
+        // Schema v3 of the app gave every pending 1.0.0 row base_rev 1, even
+        // counts that never reached the server: without base_no it is a
+        // creation, as before.
+        $this->api('POST', '/api/invontaies', $this->line(['inv_uuid' => 'migrated', 'base_rev' => 1]))
             ->assertCreated()->assertJsonPath('data.inv_rev', 1);
     }
 

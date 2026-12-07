@@ -95,6 +95,7 @@ Expected migrations, all additive:
 | `2026_12_07_000003` | `inv_corrected_at`, `inv_corrected_by` |
 | `2026_12_07_000004` | unique identity index, **skipped with a warning if duplicates exist** (no row changed) |
 | `2026_12_08_000001` | `products.prd_qr` to `TEXT utf8mb4` if it is shorter (fixes "Data too long") |
+| `2026_12_09_000001` | tombstone columns `inv_deleted_at`/`inv_deleted_by`, `inv_seq` (backfilled from `inv_no`), table `sync_sequences`, two indexes. No row removed. About 2 s on 300,000 lines |
 
 If `2026_12_08_000001` stops with "prd_qr is used by index(es)", nothing was
 changed. Follow `docs/PRODUCTS_ENCODING.md`, then run the migration again.
@@ -106,6 +107,8 @@ SELECT COLUMN_TYPE, CHARACTER_SET_NAME FROM information_schema.COLUMNS
  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME='products' AND COLUMN_NAME='prd_qr';  -- text / utf8mb4
 SELECT COUNT(*) FROM invontaie;   -- same count as before the migration
 SELECT COUNT(*) FROM products;    -- same count as before
+SELECT COUNT(*), COUNT(DISTINCT inv_seq), MAX(inv_seq) FROM invontaie;  -- count = distinct
+SELECT value FROM sync_sequences WHERE name='invontaie';                -- = MAX(inv_seq)
 ```
 
 ## 5. Caches, administrators, start
@@ -175,6 +178,14 @@ separate database (`<db>_restore`), to compare and copy back selected rows.
 Never restore it over the live database.
 
 ## Android and Windows releases
+
+Release order for remote deletions: **backend first**, then the APK and
+Windows. A new APK against an old server gets 404 from
+`/invontaies/changes` and simply skips the pull. An old APK against the new
+server keeps working, but does not learn about deletions (see
+`docs/SYNC_PROTOCOL.md`, "Known limits"). From this version on, delete
+inventory lines with the API or the back-office, **never with SQL**: a row
+removed in SQL leaves no tombstone.
 
 * APK: `docs/RELEASE_SIGNING.md` in the app repository. It needs the
   permanent release key, and the original debug key for phones that run

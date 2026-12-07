@@ -18,9 +18,9 @@ use Illuminate\Support\Facades\DB;
  *    client wrote and no administrator corrected;
  *  - a deleted line is a tombstone: no upload revives it unless the client
  *    proves it saw the deletion (base_rev = the tombstone's revision); a
- *    client whose copy came from the server (base_rev >= 1) never recreates a
- *    line that is missing entirely (deleted outside the API) unless it sends
- *    base_rev = 0, its explicit "recreate" decision.
+ *    client whose copy came from a known server line (base_no + base_rev >= 1)
+ *    never recreates a line that is missing entirely (deleted outside the
+ *    API) unless it sends base_rev = 0, its explicit "recreate" decision.
  *
  * The decision runs in a transaction holding a row lock; deadlocks and lock
  * timeouts are retried (inventory.write_attempts) before being reported to
@@ -102,10 +102,12 @@ class InventoryWriter
         ];
 
         if (!$existing) {
-            if ($revisionAware && $baseRev !== null && $baseRev > 0) {
-                // The phone's copy came from the server (it knows revision
-                // $baseRev) but the line no longer exists: it was deleted
+            if ($revisionAware && $baseRev !== null && $baseRev > 0 && $baseNo !== null) {
+                // The phone's copy came from server line $baseNo (revision
+                // $baseRev) but no line exists any more: it was deleted
                 // outside the API. Recreating it needs base_rev = 0.
+                // base_no is required as proof: rows migrated from 1.0.0 carry
+                // base_rev 1 without ever having reached the server.
                 return [self::DELETED, null];
             }
             $line = Invontaie::create($identity + $values + [
