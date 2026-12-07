@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Imports\ProductsImport;
+use App\Rules\Utf8Text;
 use Illuminate\Http\Request;
 use App\Models\Product;
 use Illuminate\Support\Facades\Validator;
@@ -98,6 +99,16 @@ class ProductController extends Controller
 
         $file = $request->file('file');
         $delimiter = ProductsImport::detectDelimiter($file->getRealPath());
+        $encoding = ProductsImport::detectEncoding($file->getRealPath());
+        if ($encoding === null) {
+            return response()->json([
+                'message' => 'Validation failed',
+                'errors' => ['file' => [
+                    'The file encoding is not recognised (neither UTF-8 nor Windows-1252). '
+                    . 'Save it from Excel as "CSV UTF-8 (délimité par des virgules)" and import it again.',
+                ]],
+            ], 422);
+        }
 
         // Optional CSV header names (lowercased), defaulting to code / designation / qte.
         $import = new ProductsImport(
@@ -105,6 +116,7 @@ class ProductController extends Controller
             $request->input('designation_column'),
             $request->input('qte_column'),
             $delimiter,
+            $encoding,
         );
 
         try {
@@ -115,9 +127,12 @@ class ProductController extends Controller
 
             ], 201);
         } catch (\Throwable $e) {
+            // The exception message may contain SQL and row data: log it,
+            // do not send it to the client.
+            \Illuminate\Support\Facades\Log::error('products import failed', ['exception' => $e]);
             return response()->json([
                 'error' => 'Import failed',
-                'details' => $e->getMessage(),
+                'details' => class_basename($e),
             ], 500);
         }
     }
@@ -139,9 +154,9 @@ class ProductController extends Controller
     {
         $request->validate([
             'prd_no'  => 'required|string|max:255|unique:products,prd_no',
-            'prd_nom' => 'required|string|max:255',
+            'prd_nom' => ['required', 'string', 'max:255', new Utf8Text()],
             'prd_qte' => 'nullable|numeric',
-            'prd_qr'  => 'nullable|string',
+            'prd_qr'  => ['nullable', 'string', new Utf8Text()],
         ]);
 
         $product = Product::create([
@@ -157,6 +172,17 @@ class ProductController extends Controller
     // Update product
     public function update(Request $request, $prd_no)
     {
+        // Employees may only record a product's QR value (mobile app);
+        // anything else is reserved to administrators.
+        if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)
+            && collect($request->except(['prd_qr']))->isNotEmpty()) {
+            return response()->json([
+                'status' => 'error',
+                'code' => 'admin_required',
+                'message' => 'Only the QR value of a product can be changed from the mobile application.',
+            ], 403);
+        }
+
         $product = Product::find($prd_no);
         if (!$product) {
             return response()->json(['message' => 'Product not found'], 404);
@@ -164,12 +190,17 @@ class ProductController extends Controller
 
         $request->validate([
             'prd_qte' => 'nullable|numeric',
+            'prd_qr' => ['nullable', 'string', new Utf8Text()],
         ]);
 
-        $data = [
-            // 'prd_nom' => $request->prd_nom,
-            'prd_qr' => $request->prd_qr,
-        ];
+        // prd_qr holds the full QR payload, "<prd_no> / <designation>"
+        // (see docs/PRODUCTS_ENCODING.md): it is stored whole, never cut.
+        // Only touched when the client sends it, so a quantity-only update
+        // does not erase the recorded QR.
+        $data = [];
+        if ($request->has('prd_qr')) {
+            $data['prd_qr'] = $request->prd_qr;
+        }
 
         // Only touch prd_qte when the client sends it, so QR updates
         // from the mobile app never wipe the imported quantity.
@@ -188,6 +219,9 @@ class ProductController extends Controller
         $product = Product::find($prd_no);
         if (!$product) {
             return response()->json(['message' => 'Product not found'], 404);
+        }
+        if ($inUse = $this->refusalIfInUse('product', ['invontaie' => 'inv_prd_no', 'gestqr' => 'gqr_prd_no'], $prd_no)) {
+            return $inUse;
         }
 
         $product->delete();

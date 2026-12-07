@@ -1,0 +1,205 @@
+# Tests on every push and pull request. Deploys to the cPanel server when the
+# tests pass on main. Setup: docs/CI_CD_AR.md (Arabic).
+#
+# Secrets (Settings > Secrets and variables > Actions > Secrets):
+#   SSH_PRIVATE_KEY   private key of the dedicated GitHub Actions key
+#   SSH_HOST          e.g. solaris.octenium.net
+#   SSH_PORT          e.g. 5804
+#   SSH_USER          the cPanel user
+#   SSH_KNOWN_HOSTS   output of: ssh-keyscan -p <port> <host>
+# Variables (same page, Variables tab), all optional:
+#   DEPLOY_PATH       clone on the server, relative to home (default inventaire_backend)
+#   SERVER_PHP_BIN    PHP CLI >= 8.3 on the server (default php). On this
+#                     cPanel host the plain `php` is 8.1, so set e.g.
+#                     /opt/alt/php83/usr/bin/php
+#   COMPOSER_BIN      composer.phar on the server (default ~/composer.phar)
+#   HEALTHCHECK_URL   e.g. https://inventaire.zakawatt.com/api/test, checked after deploy
+#   DEPLOY_MODE       ssh (default) or pull (see docs: server cron fallback)
+
+name: ci-cd
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  DEPLOY_BRANCH: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  tests-sqlite:
+    name: Tests (SQLite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, zip, gd, pdo_sqlite, pdo_mysql
+          coverage: none
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache/files
+          key: composer-${{ hashFiles('composer.lock') }}
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+      - run: php artisan test
+
+  tests-mysql:
+    name: Tests (MySQL 8, like production)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: testing
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -proot"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: testing
+      DB_USERNAME: root
+      DB_PASSWORD: root
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, zip, gd, pdo_mysql
+          coverage: none
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache/files
+          key: composer-${{ hashFiles('composer.lock') }}
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+      - run: php artisan test
+
+  # Default mode: GitHub connects to the server over SSH and runs the deploy.
+  deploy:
+    name: Deploy to cPanel (SSH)
+    needs: [tests-sqlite, tests-mysql]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.DEPLOY_MODE != 'pull'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        env:
+          KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          HOST: ${{ secrets.SSH_HOST }}
+          PORT: ${{ secrets.SSH_PORT }}
+          USER: ${{ secrets.SSH_USER }}
+          KNOWN: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          missing=0
+          for n in KEY HOST PORT USER KNOWN; do
+            if [ -z "${!n}" ]; then echo "::error::secret for $n is missing"; missing=1; fi
+          done
+          exit $missing
+
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          KNOWN: ${{ secrets.SSH_KNOWN_HOSTS }}
+          HOST: ${{ secrets.SSH_HOST }}
+          PORT: ${{ secrets.SSH_PORT }}
+          USER: ${{ secrets.SSH_USER }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host server
+            HostName $HOST
+            Port $PORT
+            User $USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 20
+            ServerAliveInterval 30
+          EOF
+          chmod 600 ~/.ssh/config
+
+      - name: Test the SSH connection
+        run: |
+          if ! ssh server 'echo connected as $(whoami) on $(hostname)'; then
+            echo "::error::SSH to the server failed. If the host blocks GitHub's IP addresses, use DEPLOY_MODE=pull (docs/CI_CD_AR.md)."
+            exit 1
+          fi
+
+      - name: Upload deploy script
+        run: ssh server 'mkdir -p ~/.deploy && cat > ~/.deploy/deploy.sh && chmod 700 ~/.deploy/deploy.sh' < scripts/deploy/deploy.sh
+
+      - name: Deploy
+        env:
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'inventaire_backend' }}
+          PHP_BIN: ${{ vars.SERVER_PHP_BIN || 'php' }}
+          COMPOSER_BIN: ${{ vars.COMPOSER_BIN || '' }}
+        run: |
+          ssh server "PHP_BIN=$(printf '%q' "$PHP_BIN") COMPOSER_BIN=$(printf '%q' "$COMPOSER_BIN") bash ~/.deploy/deploy.sh $(printf '%q' "$DEPLOY_PATH") $DEPLOY_BRANCH $GITHUB_SHA" < /dev/null
+
+      - name: Health check
+        if: vars.HEALTHCHECK_URL != ''
+        env:
+          URL: ${{ vars.HEALTHCHECK_URL }}
+        run: |
+          # Without the API key the API answers 401; 5xx or no answer is a failure.
+          for i in 1 2 3 4 5; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL" || echo 000)
+            echo "attempt $i: HTTP $code"
+            case "$code" in 2??|401|403) exit 0;; esac
+            sleep 10
+          done
+          echo "::error::$URL did not answer correctly after the deploy"
+          exit 1
+
+      - name: Remove key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
+
+  # Fallback mode (DEPLOY_MODE=pull): GitHub cannot reach the server, so it
+  # only marks the tested commit (branch deploy-verified); a cron job on the server deploys it.
+  mark-verified:
+    name: Mark commit as tested (pull mode)
+    needs: [tests-sqlite, tests-mysql]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.DEPLOY_MODE == 'pull'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: git push --force origin "$GITHUB_SHA:refs/heads/deploy-verified"

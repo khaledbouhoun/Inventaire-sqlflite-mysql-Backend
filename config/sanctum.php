@@ -33,7 +33,8 @@ return [
     |
     */
 
-    'guard' => ['web'],
+    // Token authentication only (no session / cookie guard for the API).
+    'guard' => [],
 
     /*
     |--------------------------------------------------------------------------
@@ -46,7 +47,9 @@ return [
     |
     */
 
-    'expiration' => null,
+    // Minutes. Default 30 days; a phone that stays offline longer only has to
+    // log in again (its pending data is kept and sent after the login).
+    'expiration' => env('SANCTUM_EXPIRATION', 43200),
 
     /*
     |--------------------------------------------------------------------------

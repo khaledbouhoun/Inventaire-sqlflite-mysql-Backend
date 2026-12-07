@@ -17,3 +17,11 @@ yarn-error.log
 /.idea
 /.vscode
 *.zip
+
+# Migration rehearsal outputs and any database dump
+/rehearsal-*/
+*.sql.gz
+/backups/
+*.sql
+!/invontaie.sql
+!/tools/migration-rehearsal/*.sql

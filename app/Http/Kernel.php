@@ -55,6 +55,8 @@ class Kernel extends HttpKernel
      */
     protected $middlewareAliases = [
         'api.key' => \App\Http\Middleware\CheckApiKey::class,
+        'employee' => \App\Http\Middleware\AuthenticateEmployee::class,
+        'admin' => \App\Http\Middleware\RequireAdmin::class,
         'auth' => \App\Http\Middleware\Authenticate::class,
         'auth.basic' => \Illuminate\Auth\Middleware\AuthenticateWithBasicAuth::class,
         'auth.session' => \Illuminate\Session\Middleware\AuthenticateSession::class,

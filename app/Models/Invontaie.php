@@ -23,12 +23,34 @@ class Invontaie extends Model
     'inv_prd_no',
     'inv_exp',
     'inv_qte',
-    'inv_date'
+    'inv_date',
+    // Sync / concurrency columns (server-managed, see docs/SYNC_PROTOCOL.md)
+    'inv_rev',
+    'inv_uuid',
+    'inv_client_rev',
+    'inv_updated_at',
+    'inv_corrected_at',
+    'inv_corrected_by',
+    'inv_deleted_at',
+    'inv_deleted_by',
+    'inv_seq',
   ];
 
   protected $casts = [
     'inv_qte' => 'float',
     'inv_date' => 'datetime',
+    'inv_rev' => 'integer',
+    'inv_client_rev' => 'integer',
+    'inv_lemp_no' => 'integer',
+    'inv_pntg_no' => 'integer',
+    'inv_usr_no' => 'integer',
+    'inv_prd_no' => 'string',
+    'inv_updated_at' => 'datetime',
+    'inv_corrected_at' => 'datetime',
+    'inv_corrected_by' => 'integer',
+    'inv_deleted_at' => 'datetime',
+    'inv_deleted_by' => 'integer',
+    'inv_seq' => 'integer',
   ];
 
   public function user()

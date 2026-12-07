@@ -87,6 +87,10 @@ class LemplacementController extends Controller
             return response()->json(['message' => 'Lemplacement not found'], 404);
         }
 
+        if ($inUse = $this->refusalIfInUse('emplacement', ['invontaie' => 'inv_lemp_no', 'gestqr' => 'gqr_lemp_no', 'users' => 'usr_lemp'], $id)) {
+            return $inUse;
+        }
+
         $lemplacement->delete();
 
         return response()->json([

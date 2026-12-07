@@ -12,6 +12,10 @@ class User extends Authenticatable
 {
     use HasApiTokens, Notifiable;
 
+    public const ROLE_EMPLOYEE = 'employee';
+    public const ROLE_ADMIN = 'admin';
+    public const ROLES = [self::ROLE_EMPLOYEE, self::ROLE_ADMIN];
+
     protected $primaryKey = 'usr_no';
     protected $keyType = 'integer';
     public $incrementing = true;
@@ -29,6 +33,14 @@ class User extends Authenticatable
         'usr_pas',
         'remember_token',
     ];
+
+    // usr_role is deliberately NOT fillable: it is only changed explicitly
+    // (inventory:set-role, or an authenticated administrator).
+
+    public function isAdmin(): bool
+    {
+        return ($this->usr_role ?? self::ROLE_EMPLOYEE) === self::ROLE_ADMIN;
+    }
 
     // لجعل Laravel يفهم كلمة السر
     public function getAuthPassword()

@@ -1,0 +1,2 @@
+SELECT table_name, index_name, GROUP_CONCAT(column_name ORDER BY seq_in_index) cols, MAX(non_unique) nu FROM information_schema.statistics WHERE table_schema=DATABASE() GROUP BY table_name,index_name ORDER BY 1,2;
+SELECT table_name, constraint_name, column_name, referenced_table_name, referenced_column_name FROM information_schema.key_column_usage WHERE table_schema=DATABASE() AND referenced_table_name IS NOT NULL ORDER BY 1,2;
