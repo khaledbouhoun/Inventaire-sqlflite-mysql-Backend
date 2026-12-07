@@ -87,6 +87,8 @@ Route::middleware('api.key')->group(function () {
     Route::prefix('gestqr')->group(function () {
       Route::get('/', [GestQrController::class, 'index']);
       Route::post('/', [GestQrController::class, 'store']);
+      // One QR generation = product prd_qr + QR record, atomically (newer phones; older ones keep the two requests).
+      Route::post('/generate', [GestQrController::class, 'generate']);
       Route::delete('/{lemp}/{usr}/{no}', [GestQrController::class, 'destroy']);
       Route::get('/{lemp}/{usr}', [GestQrController::class, 'show']);
     });

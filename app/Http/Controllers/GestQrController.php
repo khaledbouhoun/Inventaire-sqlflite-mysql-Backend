@@ -4,6 +4,9 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use App\Models\GestQr;
+use App\Models\Product;
+use App\Rules\Utf8Text;
+use App\Services\InventoryWriter;
 use Illuminate\Support\Facades\DB;
 use Exception;
 use Illuminate\Support\Carbon;
@@ -177,6 +180,132 @@ class GestQrController extends Controller
             'status' => 'success',
             'message' => 'Record created successfully',
             'data' => $this->presentRecord($record),
+        ], 201);
+    }
+
+    // ----------------------------
+    // 2️⃣b Generate a QR: product value + QR record, in ONE transaction
+    // ----------------------------
+    // POST /api/gestqr/generate
+    // Body: gqr_lemp_no, gqr_prd_no, prd_qr, [gqr_usr_no], [gqr_date]
+    //
+    // Replaces the two requests the mobile app used to send for one QR
+    // generation (POST /api/products/{prd_no} + POST /api/gestqr), which
+    // could half-succeed. Both rows are written, or neither.
+    //
+    //  201 created    the QR record was created and prd_qr stored.
+    //  409 duplicate  the (emplacement, user, product) record already
+    //                 existed: same contract as POST /api/gestqr (`data` is
+    //                 the existing record). prd_qr is still stored, so a
+    //                 retry after a lost answer completes the generation.
+    //  403/422/500/503 as the other endpoints; nothing is written.
+    //
+    // Idempotent: sending the same request again never creates a second
+    // record and leaves the product with the same QR value.
+    public function generate(Request $request)
+    {
+        // Same ownership rule as store(): the record belongs to the
+        // authenticated employee, never to the one named in the body.
+        if (!$this->isLegacy($request)) {
+            $self = (int) $this->actor($request)->getKey();
+            if (!$request->has('gqr_usr_no')) {
+                $request->merge(['gqr_usr_no' => $self]);
+            } elseif ((int) $request->input('gqr_usr_no') !== $self) {
+                return $this->forbiddenEmployee();
+            }
+        }
+
+        $validated = $request->validate([
+            'gqr_lemp_no' => 'required|integer|exists:lemplacement,lemp_no',
+            'gqr_usr_no' => 'required|integer|exists:users,usr_no',
+            'gqr_prd_no' => 'required|string|exists:products,prd_no|max:255',
+            'gqr_date' => 'nullable|date',
+            // Full QR payload "<prd_no> / <designation>", stored whole
+            // (docs/PRODUCTS_ENCODING.md), as POST /api/products/{prd_no}.
+            'prd_qr' => ['required', 'string', new Utf8Text()],
+        ]);
+
+        $lemp = $validated['gqr_lemp_no'];
+        $usr = $validated['gqr_usr_no'];
+        $prd = $validated['gqr_prd_no'];
+        $qr = $validated['prd_qr'];
+        $date = $validated['gqr_date'] ?? now();
+
+        try {
+            [$created, $record, $product] = DB::transaction(function () use ($lemp, $usr, $prd, $qr, $date) {
+                $product = Product::whereKey($prd)->lockForUpdate()->first();
+                if (!$product) {
+                    // Deleted between validation and the lock.
+                    return [null, null, null];
+                }
+                if ($product->prd_qr !== $qr) {
+                    $product->update(['prd_qr' => $qr]);
+                }
+
+                $maxNo = DB::table('gestqr')
+                    ->where('gqr_lemp_no', $lemp)
+                    ->where('gqr_usr_no', $usr)
+                    ->lockForUpdate()
+                    ->max('gqr_no');
+
+                $existing = GestQr::where('gqr_lemp_no', $lemp)
+                    ->where('gqr_usr_no', $usr)
+                    ->where('gqr_prd_no', $prd)
+                    ->first();
+                if ($existing) {
+                    return [false, $existing, $product];
+                }
+
+                return [true, GestQr::create([
+                    'gqr_no' => $maxNo ? $maxNo + 1 : 1,
+                    'gqr_lemp_no' => $lemp,
+                    'gqr_usr_no' => $usr,
+                    'gqr_prd_no' => $prd,
+                    'gqr_date' => $date,
+                ]), $product];
+            }, max(1, (int) config('inventory.write_attempts', 3)));
+        } catch (\Throwable $e) {
+            if (app(InventoryWriter::class)->isBusy($e)) {
+                $after = max(1, (int) config('inventory.busy_retry_after', 2));
+                return response()->json([
+                    'status' => 'error',
+                    'code' => 'busy',
+                    'message' => 'The server is busy, please retry.',
+                ], 503)->header('Retry-After', (string) $after);
+            }
+            report($e);
+            return response()->json([
+                'status' => 'error',
+                'code' => 'server_error',
+                'message' => 'Unable to save the record, please retry.',
+            ], 500);
+        }
+
+        if ($created === null) {
+            return response()->json([
+                'message' => 'The selected gqr prd no is invalid.',
+                'errors' => ['gqr_prd_no' => ['The selected gqr prd no is invalid.']],
+            ], 422);
+        }
+
+        $productData = ['prd_no' => (string) $product->prd_no, 'prd_qr' => $product->prd_qr];
+
+        if (!$created) {
+            return response()->json([
+                'status' => 'error',
+                'code' => 'duplicate',
+                'message' => 'This product already exists for this user and emplacement.',
+                'data' => $this->presentRecord($record),
+                'product' => $productData,
+            ], 409);
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'code' => 'created',
+            'message' => 'QR generated',
+            'data' => $this->presentRecord($record),
+            'product' => $productData,
         ], 201);
     }
 

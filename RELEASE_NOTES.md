@@ -32,6 +32,9 @@ Status: **verified in test environments, not deployed.**
 - An APK built without `API_KEY` shows "not configured" instead of failing
   silently, and release builds refuse to compile without it.
 - `products.prd_qr` widened to `TEXT utf8mb4` ("Data too long" on long QR).
+- QR generation is one request: `POST /api/gestqr/generate` stores the
+  product's QR value and the QR record in one transaction (no half-sent
+  generation). The two former endpoints still work for older phones.
 
 ## Database
 

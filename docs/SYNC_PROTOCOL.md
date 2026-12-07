@@ -99,6 +99,33 @@ correction, and an old APK gets `correction_protected`. Responses and
   the list is empty. The contract is unchanged; the app treats it as an empty
   list.
 
+## `POST /api/gestqr/generate` — one QR generation in one request
+
+Generating a QR on the phone changes two things: the product's QR value
+(`products.prd_qr`) and the employee's QR record (`gestqr`). Phones used to
+send them as two requests (`POST /api/products/{prd_no}` then
+`POST /api/gestqr`), so one could succeed and the other fail. This endpoint
+writes both in **one database transaction**: both are stored, or neither.
+
+Body: `gqr_lemp_no`, `gqr_prd_no`, `prd_qr` (required), `gqr_usr_no`
+(optional, taken from the token), `gqr_date` (optional).
+
+| Answer | Meaning |
+|---|---|
+| **201** `code: created` | Record created and `prd_qr` stored. `data` is the record with the server `gqr_no`; `product` is `{prd_no, prd_qr}`. |
+| **409** `code: duplicate` | The (emplacement, user, product) record already existed: same contract as `POST /api/gestqr`, `data` is the existing record. `prd_qr` **is still stored**, so a retry after a lost answer, or a generation half sent by an older app, ends complete. |
+| 403 `forbidden_employee` | `gqr_usr_no` is not the authenticated employee. Nothing written. |
+| 422 | Unknown emplacement / product, missing or invalid `prd_qr`. Nothing written. |
+| 503 `busy` / 500 | Retryable; nothing written. |
+
+Idempotent: repeating the request never creates a second record. Same
+middleware as the other routes (`api.key` + `employee`), so the legacy
+transition switch applies the same way.
+
+The two former endpoints are unchanged: 1.0.0 / 1.1.0 phones keep using
+them, and newer phones use them for leftovers (a value alone, a record
+alone) and against a server without this endpoint (404).
+
 ## Deletions, tombstones and the change feed
 
 MySQL is the source of truth. A phone's SQLite copy never overrides a newer
