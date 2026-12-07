@@ -34,6 +34,8 @@ class Handler extends ExceptionHandler
         'current_password',
         'password',
         'password_confirmation',
+        'usr_pas',
+        'new_password',
     ];
 
     /**

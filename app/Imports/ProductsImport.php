@@ -271,11 +271,15 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
             return null;
 
         } catch (Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('products import row failed', ['prd_no' => (string) $productCode, 'exception' => $e]);
             $this->results[] = [
                 'prd_no' => (string) $productCode,
                 'prd_nom' => (string) $productName,
                 'prd_qte' => $productQte,
-                'reason' => $e->getMessage(),
+                // The exception text can hold SQL and other rows' data: the
+                // client gets its type, the log gets the details.
+                'reason' => 'Not saved: ' . class_basename($e)
+                    . ($e instanceof \Illuminate\Database\QueryException ? ' (SQLSTATE ' . $e->getCode() . ')' : ''),
                 'status' => 'failed'
             ];
             return null;
