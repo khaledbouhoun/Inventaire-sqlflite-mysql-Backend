@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\DB;
  */
 class DuplicateIdentityTest extends ApiTestCase
 {
+    /** These tests commit (DDL / no wrapping transaction): see ApiTestCase. */
+    protected bool $testsCommit = true;
+
     private function seedDuplicates(): void
     {
         InventoryIdentityIndex::drop();

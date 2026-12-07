@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -29,6 +30,22 @@ abstract class ApiTestCase extends TestCase
 
     /** @var array<int, string> */
     private array $tokens = [];
+
+    /**
+     * True for test classes whose tests commit (no wrapping transaction, or
+     * DDL, which MySQL commits implicitly). On a real database server the
+     * next test then starts from a freshly migrated schema instead of
+     * inheriting committed rows. SQLite :memory: is rebuilt anyway.
+     */
+    protected bool $testsCommit = false;
+
+    protected function tearDown(): void
+    {
+        if ($this->testsCommit && config('database.default') !== 'sqlite') {
+            RefreshDatabaseState::$migrated = false;
+        }
+        parent::tearDown();
+    }
 
     protected function setUp(): void
     {

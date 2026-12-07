@@ -14,6 +14,9 @@ use Illuminate\Support\Facades\DB;
  */
 class DeadlockRetryTest extends ApiTestCase
 {
+    /** These tests commit (DDL / no wrapping transaction): see ApiTestCase. */
+    protected bool $testsCommit = true;
+
     /** No wrapping test transaction: Laravel only retries outermost transactions. */
     public function beginDatabaseTransaction()
     {
