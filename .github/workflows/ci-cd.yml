@@ -1,5 +1,5 @@
 # Tests on every push and pull request. Deploys to the cPanel server when the
-# tests pass on the deploy branch. Setup: docs/CI_CD_AR.md (Arabic).
+# tests pass on main. Setup: docs/CI_CD_AR.md (Arabic).
 #
 # Secrets (Settings > Secrets and variables > Actions > Secrets):
 #   SSH_PRIVATE_KEY   private key of the dedicated GitHub Actions key
@@ -24,14 +24,14 @@ on:
   workflow_dispatch:
 
 env:
-  DEPLOY_BRANCH: production
+  DEPLOY_BRANCH: main
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/production' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   tests-sqlite:
@@ -100,7 +100,7 @@ jobs:
     name: Deploy to cPanel (SSH)
     needs: [tests-sqlite, tests-mysql]
     if: >-
-      github.ref == 'refs/heads/production' &&
+      github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       vars.DEPLOY_MODE != 'pull'
     runs-on: ubuntu-latest
@@ -189,12 +189,12 @@ jobs:
         run: rm -f ~/.ssh/deploy_key
 
   # Fallback mode (DEPLOY_MODE=pull): GitHub cannot reach the server, so it
-  # only marks the tested commit; a cron job on the server deploys it.
+  # only marks the tested commit (branch deploy-verified); a cron job on the server deploys it.
   mark-verified:
     name: Mark commit as tested (pull mode)
     needs: [tests-sqlite, tests-mysql]
     if: >-
-      github.ref == 'refs/heads/production' &&
+      github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       vars.DEPLOY_MODE == 'pull'
     runs-on: ubuntu-latest
@@ -202,4 +202,4 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - run: git push --force origin "$GITHUB_SHA:refs/heads/production-verified"
+      - run: git push --force origin "$GITHUB_SHA:refs/heads/deploy-verified"

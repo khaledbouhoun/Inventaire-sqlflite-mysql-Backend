@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fallback deploy when GitHub Actions cannot reach the server over SSH.
-# GitHub Actions pushes each tested commit of `production` to the branch
-# `production-verified` (DEPLOY_MODE=pull). This script, run by cron on the
+# GitHub Actions pushes each tested commit of `main` to the branch
+# `deploy-verified` (DEPLOY_MODE=pull). This script, run by cron on the
 # server, deploys that commit when it changes.
 #
 # cPanel > Cron Jobs, every 5 minutes:
@@ -14,7 +14,7 @@ set -Eeuo pipefail
 umask 077
 
 APP_DIR="${1:-$HOME/inventaire_backend}"
-BRANCH="production-verified"
+BRANCH="deploy-verified"
 STATE_DIR="$HOME/.deploy"
 mkdir -p "$STATE_DIR"
 

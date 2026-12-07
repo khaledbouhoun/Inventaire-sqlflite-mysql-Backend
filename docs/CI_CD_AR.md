@@ -5,7 +5,7 @@
 ## كيف يعمل
 
 1. عند كل `push` أو Pull Request على أي فرع، يشغّل GitHub Actions الاختبارات مرتين: مرة على SQLite ومرة على MySQL 8 (مثل السيرفر).
-2. عند `push` على الفرع **`production`** ونجاح كل الاختبارات، يتصل GitHub بالسيرفر عبر SSH ويشغّل `scripts/deploy/deploy.sh` الذي يقوم بما يلي:
+2. عند `push` على الفرع **`main`** ونجاح كل الاختبارات، يتصل GitHub بالسيرفر عبر SSH ويشغّل `scripts/deploy/deploy.sh` الذي يقوم بما يلي:
    - يتحقق: وجود `.env`، عدم وجود تعديلات يدوية على ملفات المشروع في السيرفر، PHP ≥ 8.3، وجود composer و mysqldump.
    - `php artisan down` (وضع الصيانة؛ الهواتف تحتفظ ببياناتها وتعيد المحاولة لاحقاً).
    - **نسخة احتياطية** من قاعدة البيانات بـ `mysqldump` في `~/backups/inventaire_backend/` (يحتفظ بآخر 15 نسخة) ويتحقق أنها كاملة.
@@ -118,29 +118,26 @@ ssh-keyscan -p 5804 solaris.octenium.net
 
 ### 7. (اختياري) موافقة يدوية قبل كل نشر
 
-Settings ← Environments ← `production` (يظهر بعد أول تشغيل) ← Required reviewers ← أضف حسابك. عندها ينتظر النشر ضغطك على Approve.
+Settings ← Environments ← `production` (اسم البيئة، يظهر بعد أول تشغيل) ← Required reviewers ← أضف حسابك. عندها ينتظر النشر ضغطك على Approve.
 
 ---
 
 ## كيف تنشر
 
-إنشاء الفرع `production` أول مرة (من الفرع الذي تريد نشره):
+النشر يتم تلقائياً عند كل `push` على **`main`** بعد نجاح الاختبارات.
+
+**أول مرة:** ملف الـ workflow موجود حالياً في الفرع `claude/zealous-mendel-y1wava` فقط، ولن يعمل على `main` حتى تدمجه. أكمل الإعداد (الخطوات 1 إلى 6) **قبل** الدمج، لأن الدمج نفسه يبدأ أول نشر:
 
 ```bash
-git checkout claude/zealous-mendel-y1wava
+git checkout main
 git pull
-git push origin claude/zealous-mendel-y1wava:production
-```
-
-بعد ذلك، كل نشر جديد = دمج التعديلات في `production` ثم `push`:
-
-```bash
-git checkout production
 git merge claude/zealous-mendel-y1wava
-git push origin production
+git push origin main
 ```
 
-أو يدوياً: تبويب **Actions** ← `ci-cd` ← **Run workflow** ← اختر `production`.
+بعد ذلك، كل `push` أو دمج Pull Request في `main` = نشر على السيرفر. العمل غير المكتمل يبقى في فروع أخرى (تُختبر فقط ولا تُنشر).
+
+أو يدوياً: تبويب **Actions** ← `ci-cd` ← **Run workflow** ← اختر `main`.
 
 تابع التقدم في تبويب **Actions**. كل خطوة من السكربت تظهر في السجل.
 
@@ -152,7 +149,7 @@ git push origin production
 
 1. اطلب من دعم Octenium السماح بـ SSH على المنفذ 5804 من عناوين GitHub Actions (القائمة في `https://api.github.com/meta` تحت `actions`)، أو
 2. **وضع السحب (pull):** السيرفر هو من يسحب الكود:
-   - في GitHub Variables أضف `DEPLOY_MODE` = `pull`. عندها بعد نجاح الاختبارات على `production` يحدّث GitHub الفرع `production-verified` فقط.
+   - في GitHub Variables أضف `DEPLOY_MODE` = `pull`. عندها بعد نجاح الاختبارات على `main` يحدّث GitHub الفرع `deploy-verified` فقط.
    - في cPanel ← Cron Jobs، أضف (كل 5 دقائق):
 
 ```bash
