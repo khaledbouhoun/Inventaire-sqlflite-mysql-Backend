@@ -9,7 +9,7 @@
 #   SSH_KNOWN_HOSTS   output of: ssh-keyscan -p <port> <host>
 # Variables (same page, Variables tab), all optional:
 #   DEPLOY_PATH       clone on the server, relative to home (default inventaire_backend)
-#   SERVER_PHP_BIN    PHP CLI >= 8.2 on the server (default php). On this
+#   SERVER_PHP_BIN    PHP CLI >= 8.3 on the server (default php). On this
 #                     cPanel host the plain `php` is 8.1, so set e.g.
 #                     /opt/alt/php83/usr/bin/php
 #   COMPOSER_BIN      composer.phar on the server (default ~/composer.phar)
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
+          php-version: '8.3'
           extensions: mbstring, zip, gd, pdo_sqlite, pdo_mysql
           coverage: none
       - name: Cache Composer packages
@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
+          php-version: '8.3'
           extensions: mbstring, zip, gd, pdo_mysql
           coverage: none
       - name: Cache Composer packages

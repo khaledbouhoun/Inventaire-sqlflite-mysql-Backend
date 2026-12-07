@@ -17,7 +17,7 @@ Each step says what to check. **Stop at the first unexpected result.**
 cd <production directory>            # the directory that holds .env and artisan
 git status && git log --oneline -1   # record the current commit: ROLLBACK_COMMIT
 git branch --show-current            # which branch production runs
-php -v                               # must be >= 8.2 (required by composer.lock)
+php -v                               # must be >= 8.3 (required by composer.lock)
 php artisan migrate:status           # record it; no "Pending" is expected
 ```
 

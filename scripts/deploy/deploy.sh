@@ -17,7 +17,7 @@
 #   KEEP_BACKUPS   how many dumps to keep (default: 15)
 #
 # What it does, in order. It stops at the first error.
-#   1. Checks: .env exists, no local edits to tracked files, PHP >= 8.2,
+#   1. Checks: .env exists, no local edits to tracked files, PHP >= 8.3,
 #      composer and mysqldump found, the commit belongs to source_branch.
 #   2. php artisan down (phones keep their data offline and retry).
 #   3. mysqldump of the database named in .env, gzipped and verified.
@@ -68,8 +68,8 @@ if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   fail "tracked files were edited on the server. Save them (git diff > ~/server-edits.patch), then git checkout -- . and deploy again."
 fi
 
-"$PHP_BIN" -r 'exit(version_compare(PHP_VERSION, "8.2.0", ">=") ? 0 : 1);' \
-  || { rmdir "$LOCK_DIR"; fail "$PHP_BIN is $("$PHP_BIN" -r 'echo PHP_VERSION;'), composer.lock needs >= 8.2. Set PHP_BIN (repository variable SERVER_PHP_BIN)."; }
+"$PHP_BIN" -r 'exit(version_compare(PHP_VERSION, "8.3.0", ">=") ? 0 : 1);' \
+  || { rmdir "$LOCK_DIR"; fail "$PHP_BIN is $("$PHP_BIN" -r 'echo PHP_VERSION;'), composer.lock needs >= 8.3. Set PHP_BIN (repository variable SERVER_PHP_BIN)."; }
 
 # Composer runs with PHP_BIN, so it sees the same PHP version as artisan.
 if [[ -n "${COMPOSER_BIN:-}" ]]; then
