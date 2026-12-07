@@ -24,6 +24,10 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
     private string $designationKey;
     private string $qteKey;
     private string $delimiter;
+    private string $inputEncoding;
+
+    /** Longest designation the products.prd_nom column accepts (characters). */
+    public const MAX_NAME_LENGTH = 255;
 
     /** Column letter of the code header, found while binding the heading row. */
     private ?string $codeColumnLetter = null;
@@ -32,12 +36,46 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
         ?string $codeColumn = null,
         ?string $designationColumn = null,
         ?string $qteColumn = null,
-        string $delimiter = ','
+        string $delimiter = ',',
+        string $inputEncoding = 'UTF-8'
     ) {
         $this->codeKey = $this->toKey($codeColumn, 'code');
         $this->designationKey = $this->toKey($designationColumn, 'designation');
         $this->qteKey = $this->toKey($qteColumn, 'qte');
         $this->delimiter = $delimiter;
+        $this->inputEncoding = $inputEncoding;
+    }
+
+    /**
+     * Character encoding of an uploaded CSV, decided from its bytes:
+     *  - "UTF-8" when the whole file is valid UTF-8 (with or without BOM);
+     *  - "Windows-1252" when it is not, but every byte is defined in
+     *    Windows-1252: this is what Excel writes for "CSV (séparateur:
+     *    point-virgule)" on a French Windows, where "é" is the single byte
+     *    0xE9. Reading such a file as UTF-8 is what produced corrupted
+     *    designations ("D?signation", "DÃ©signation");
+     *  - null when it is neither: the import is refused rather than guessed.
+     * The bytes are never altered here: PhpSpreadsheet converts the file
+     * from the declared encoding, losslessly.
+     */
+    public static function detectEncoding(string $filePath): ?string
+    {
+        $contents = @file_get_contents($filePath);
+        if ($contents === false) {
+            return null;
+        }
+        if (mb_check_encoding($contents, 'UTF-8')) {
+            return 'UTF-8';
+        }
+        // Bytes left undefined by Windows-1252.
+        if (strpbrk($contents, "\x81\x8D\x8F\x90\x9D") !== false) {
+            return null;
+        }
+        // UTF-16/32 exports contain NUL bytes: not handled as Windows-1252.
+        if (str_contains($contents, "\0")) {
+            return null;
+        }
+        return 'Windows-1252';
     }
 
     /**
@@ -85,8 +123,11 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
 
     public function getCsvSettings(): array
     {
+        // input_encoding is a static setting in Laravel Excel: always set it
+        // so a previous import's encoding never leaks into this one.
         return [
             'delimiter' => $this->delimiter,
+            'input_encoding' => $this->inputEncoding,
         ];
     }
 
@@ -147,6 +188,28 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
                 return null;
             }
 
+            $productName = (string) $productName;
+            if (!mb_check_encoding($productName, 'UTF-8') || !mb_check_encoding($productCode, 'UTF-8')) {
+                $this->results[] = [
+                    'prd_no' => mb_convert_encoding($productCode, 'UTF-8', 'UTF-8'),
+                    'prd_nom' => mb_convert_encoding($productName, 'UTF-8', 'UTF-8'),
+                    'prd_qte' => $productQte,
+                    'reason' => 'Invalid characters (not UTF-8): row not imported',
+                    'status' => 'failed'
+                ];
+                return null;
+            }
+            if (mb_strlen($productName) > self::MAX_NAME_LENGTH || mb_strlen($productCode) > 255) {
+                $this->results[] = [
+                    'prd_no' => $productCode,
+                    'prd_nom' => $productName,
+                    'prd_qte' => $productQte,
+                    'reason' => 'Designation longer than ' . self::MAX_NAME_LENGTH . ' characters (' . mb_strlen($productName) . '): row not imported, nothing truncated',
+                    'status' => 'failed'
+                ];
+                return null;
+            }
+
             $existing = Product::where('prd_no', $productCode)->first();
 
             if ($existing) {
@@ -187,12 +250,15 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
                 return null;
             }
 
-            // CREATE NEW
+            // CREATE NEW. Saved here, inside the try, so a database error is
+            // reported for this row instead of being swallowed by onError()
+            // after the row was already listed as created.
             $product = new Product([
                 'prd_no' => (string) $productCode,
                 'prd_nom' => (string) $productName,
                 'prd_qte' => $productQte,
             ]);
+            $product->save();
 
             $this->results[] = [
                 'prd_no' => (string) $productCode,
@@ -202,7 +268,7 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
                 'status' => 'success'
             ];
 
-            return $product;
+            return null;
 
         } catch (Throwable $e) {
             $this->results[] = [
@@ -241,7 +307,15 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
 
     public function onError(Throwable $e)
     {
-        // Optional: log global errors
+        // Rows report their own failures in model(); anything reaching here
+        // is listed too, so no row disappears silently.
+        $this->results[] = [
+            'prd_no' => null,
+            'prd_nom' => null,
+            'prd_qte' => null,
+            'reason' => 'Row not imported: ' . class_basename($e),
+            'status' => 'failed'
+        ];
     }
 
     // Read 1000 rows at a time

@@ -41,7 +41,8 @@ class ProductsImportTest extends TestCase
     {
         $import = new ProductsImport(null, null, null, ';');
 
-        $this->assertSame(['delimiter' => ';'], $import->getCsvSettings());
+        $this->assertSame(['delimiter' => ';', 'input_encoding' => 'UTF-8'], $import->getCsvSettings());
+        $this->assertSame('Windows-1252', (new ProductsImport(null, null, null, ';', 'Windows-1252'))->getCsvSettings()['input_encoding']);
     }
 
     public function test_semicolon_csv_with_text_plain_mime_passes_validation(): void
@@ -56,6 +57,25 @@ class ProductsImportTest extends TestCase
 
         $this->assertFalse($validator->fails());
         @unlink($path);
+    }
+
+    public function test_detects_encoding(): void
+    {
+        $utf8 = $this->createTempCsv("code;designation\n1;Équerre œ\n");
+        $bom = $this->createTempCsv("\xEF\xBB\xBFcode;designation\n1;Équerre\n");
+        $cp1252 = $this->createTempCsv("code;designation\n1;\xC9querre \x9C\n");
+        $binary = $this->createTempCsv("code;designation\n1;\x81\x8D\n");
+        $utf16 = $this->createTempCsv("\xFF\xFEc\0o\0d\0e\0");
+
+        $this->assertSame('UTF-8', ProductsImport::detectEncoding($utf8));
+        $this->assertSame('UTF-8', ProductsImport::detectEncoding($bom));
+        $this->assertSame('Windows-1252', ProductsImport::detectEncoding($cp1252));
+        $this->assertNull(ProductsImport::detectEncoding($binary));
+        $this->assertNull(ProductsImport::detectEncoding($utf16));
+
+        foreach ([$utf8, $bom, $cp1252, $binary, $utf16] as $p) {
+            @unlink($p);
+        }
     }
 
     private function createTempCsv(string $contents): string
