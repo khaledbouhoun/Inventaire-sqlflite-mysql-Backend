@@ -66,6 +66,13 @@ class AuthTest extends ApiTestCase
         $this->assertSame(['usr_no', 'usr_nom'], array_keys($res->json('0')));
     }
 
+    public function test_admins_list_exposes_admin_names_only(): void
+    {
+        $this->legacyApi('GET', '/api/user/admins')->assertStatus(200)
+            ->assertExactJson([['usr_no' => 9, 'usr_nom' => 'chef']]);
+        $this->getJson('/api/user/admins')->assertStatus(401);
+    }
+
     public function test_rate_limit_is_per_employee_and_sends_retry_after(): void
     {
         config(['inventory.rate_limits.per_user' => 3]);

@@ -40,6 +40,8 @@ Route::middleware('api.key')->group(function () {
   // -------------------------------
   Route::post('/user/login', [UserController::class, 'login'])->middleware('throttle:login');
   Route::get('/user/directory', [UserController::class, 'directory']);
+  // Windows back-office login dropdown: administrator names only.
+  Route::get('/user/admins', [UserController::class, 'admins']);
 
   Route::middleware('employee')->group(function () {
 

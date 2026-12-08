@@ -31,6 +31,16 @@ class UserController extends Controller
         );
     }
 
+    // Names of administrator accounts only, for the back-office login
+    // dropdown. Same exposure as directory(): number and name, nothing else.
+    public function admins()
+    {
+        return response()->json(
+            User::where('usr_role', User::ROLE_ADMIN)->orderBy('usr_nom')->get(['usr_no', 'usr_nom'])
+                ->map(fn ($u) => ['usr_no' => (int) $u->usr_no, 'usr_nom' => $u->usr_nom])
+        );
+    }
+
     // ---------------------------------------------------------------------
     // THE AUTHENTICATED EMPLOYEE (current emplacement / round)
     // ---------------------------------------------------------------------
