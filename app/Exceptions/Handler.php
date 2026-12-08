@@ -47,4 +47,13 @@ class Handler extends ExceptionHandler
             //
         });
     }
+
+    /**
+     * Everything under /api answers errors in JSON (404, 401, 405, 422, 500...),
+     * even when the client does not send "Accept: application/json".
+     */
+    protected function shouldReturnJson($request, Throwable $e): bool
+    {
+        return $request->is('api', 'api/*') || parent::shouldReturnJson($request, $e);
+    }
 }

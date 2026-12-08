@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ApiRootController;
 use App\Http\Controllers\PointageController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\UserController;
@@ -23,6 +24,9 @@ use App\Http\Controllers\InvontaieController;
 | Ownership (an employee only reads/writes their own lines and QR records)
 | is enforced in the controllers. See docs/AUTH.md.
 */
+
+// Public API landing page (GET /api): no key, discloses nothing sensitive.
+Route::get('/', ApiRootController::class);
 
 Route::middleware('api.key')->group(function () {
 

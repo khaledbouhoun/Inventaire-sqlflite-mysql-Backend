@@ -54,6 +54,25 @@ class RemoteDeletionTest extends ApiTestCase
         $this->assertGreaterThan($cursor, $changes->json('next_since'));
     }
 
+    public function test_administrators_list_deleted_lines_and_restore_them(): void
+    {
+        $no = $this->confirmed120();
+        $this->asAdmin('GET', '/api/invontaies?deleted=1')->assertOk()->assertJsonCount(0);
+        $this->asAdmin('DELETE', "/api/invontaies/{$no}")->assertOk();
+
+        $this->asAdmin('GET', '/api/invontaies?deleted=1')->assertOk()->assertJsonCount(1)
+            ->assertJsonPath('0.inv_no', $no)->assertJsonPath('0.inv_deleted', true)
+            ->assertJsonPath('0.inv_exp', '120');
+        $this->assertNotNull($this->asAdmin('GET', '/api/invontaies?deleted=1')->json('0.inv_deleted_at'));
+        $this->asAdmin('GET', '/api/invontaies')->assertOk()->assertJsonCount(0);
+        // Employees never get the deleted list.
+        $this->api('GET', '/api/invontaies?deleted=1')->assertForbidden();
+
+        $this->asAdmin('POST', "/api/invontaies/{$no}/restore")->assertOk()->assertJsonPath('code', 'restored');
+        $this->asAdmin('GET', '/api/invontaies?deleted=1')->assertOk()->assertJsonCount(0);
+        $this->asAdmin('GET', '/api/invontaies')->assertOk()->assertJsonCount(1)->assertJsonPath('0.inv_exp', '120');
+    }
+
     public function test_outdated_pending_edit_does_not_recreate_a_deleted_line(): void
     {
         $no = $this->confirmed120();
