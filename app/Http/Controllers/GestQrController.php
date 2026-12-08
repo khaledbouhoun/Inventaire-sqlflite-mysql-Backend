@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use App\Models\GestQr;
 use App\Models\Product;
 use App\Rules\Utf8Text;
+use App\Services\GestQrTombstones;
 use App\Services\InventoryWriter;
 use App\Support\ClientMode;
 use Illuminate\Support\Facades\DB;
@@ -150,6 +151,8 @@ class GestQrController extends Controller
                 }
 
                 // 4. Create Record
+                // A new record replaces an earlier deletion of the same identity.
+                GestQrTombstones::clear((int) $lemp, (int) $usr, (string) $prd);
                 return [true, GestQr::create([
                     'gqr_no' => $nextNo,
                     'gqr_lemp_no' => $lemp,
@@ -265,6 +268,10 @@ class GestQrController extends Controller
                     return [false, $existing, $product];
                 }
 
+                // A new record replaces an earlier deletion of the same identity.
+
+                GestQrTombstones::clear((int) $lemp, (int) $usr, (string) $prd);
+
                 return [true, GestQr::create([
                     'gqr_no' => $maxNo ? $maxNo + 1 : 1,
                     'gqr_lemp_no' => $lemp,
@@ -343,7 +350,12 @@ class GestQrController extends Controller
             ->with(['lemplacement', 'user', 'product'])
             ->get();
 
-        if ($gestqr->isEmpty()) {
+        // ?with_deleted=1 (phones from Dec 2026): never a 404, and the QR
+        // records deleted through the API are listed as tombstones
+        // ({gqr_prd_no, gqr_deleted: true}) so the phone can tell them from
+        // records that vanished without trace (those it sends again).
+        $withDeleted = $request->boolean('with_deleted');
+        if ($gestqr->isEmpty() && !$withDeleted) {
             return response()->json(['message' => 'Record not found'], 404);
         }
 
@@ -362,7 +374,26 @@ class GestQrController extends Controller
             ];
         });
 
-        return response()->json($payload);
+        if (!$withDeleted) {
+            return response()->json($payload);
+        }
+
+        $live = $gestqr->pluck('gqr_prd_no')->map(fn ($p) => (string) $p)->all();
+        $tombstones = [];
+        foreach (GestQrTombstones::productsFor((int) $lemp, (int) $usr) as $prd) {
+            if (in_array($prd, $live, true)) {
+                continue;
+            }
+            $tombstones[] = [
+                'gqr_lemp_no' => (int) $lemp,
+                'gqr_usr_no' => (int) $usr,
+                'gqr_prd_no' => $prd,
+                'gqr_deleted' => true,
+            ];
+        }
+
+        return response()->json($payload->values()->concat($tombstones)->values())
+            ->header('X-Sync-Tombstones', GestQrTombstones::available() ? '1' : '0');
     }
 
 
@@ -374,10 +405,20 @@ class GestQrController extends Controller
         if (!$this->mayAccessEmployee($request, $usr)) {
             return $this->forbiddenEmployee();
         }
-        $deleted = GestQr::where('gqr_lemp_no', $lemp)
-            ->where('gqr_usr_no', $usr)
-            ->where('gqr_no', $no)
-            ->delete();
+        $deleted = DB::transaction(function () use ($request, $lemp, $usr, $no) {
+            $rows = GestQr::where('gqr_lemp_no', $lemp)
+                ->where('gqr_usr_no', $usr)
+                ->where('gqr_no', $no)
+                ->get();
+            foreach ($rows as $row) {
+                // Kept so the phones remove their copy instead of sending it again.
+                GestQrTombstones::record((int) $row->gqr_lemp_no, (int) $row->gqr_usr_no, (string) $row->gqr_prd_no, $this->actor($request)?->getKey());
+            }
+            return GestQr::where('gqr_lemp_no', $lemp)
+                ->where('gqr_usr_no', $usr)
+                ->where('gqr_no', $no)
+                ->delete();
+        });
 
         if ($deleted === 0) {
             return response()->json(['message' => 'Record not found'], 404);

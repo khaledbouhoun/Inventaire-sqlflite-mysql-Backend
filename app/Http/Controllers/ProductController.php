@@ -17,12 +17,23 @@ class ProductController extends Controller
 {
     // Get all products
 
-    public function index()
+    public function index(Request $request)
     {
         $products = $this->castProducts(
-            DB::table('products')->select($this->columns())->get()
+            DB::table('products')->select($this->columns())->orderBy('prd_no')->get()
         );
-        return response()->json($products);
+        // The phones download this list at every refresh. With the ETag they
+        // send back (If-None-Match), an unchanged list is answered with an
+        // empty 304: nothing to download, nothing to merge.
+        $json = json_encode($products, JSON_UNESCAPED_UNICODE);
+        $etag = '"' . md5($json) . '"';
+        $sent = array_map('trim', explode(',', (string) $request->header('If-None-Match', '')));
+        if (in_array($etag, $sent, true)) {
+            return response('', 304)->header('ETag', $etag);
+        }
+        return response($json, 200)
+            ->header('Content-Type', 'application/json')
+            ->header('ETag', $etag);
     }
 
     /** Listed columns; prd_barcode only once its migration ran. */

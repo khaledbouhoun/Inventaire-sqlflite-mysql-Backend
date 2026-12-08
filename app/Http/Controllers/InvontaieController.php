@@ -56,9 +56,16 @@ class InvontaieController extends Controller
                 ->addSelect(['i.inv_deleted_at', 'd.usr_nom as inv_deleted_by_nom'])
                 ->whereNotNull('i.inv_deleted_at')
                 ->orderByDesc('i.inv_deleted_at');
+        } elseif ($request->boolean('with_deleted')) {
+            // Phones (Dec 2026+): live lines AND deleted lines (tombstones,
+            // inv_deleted = true). A synchronized line found in neither
+            // vanished without trace (deleted outside the API): the phone
+            // sends it again instead of dropping it.
+            $query->addSelect('i.inv_deleted_at');
         } else {
             $query->whereNull('i.inv_deleted_at');
         }
+        $withDeleted = !$deleted && $request->boolean('with_deleted');
 
         // Employees only ever see their own lines (administrators: all).
         if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)) {
@@ -104,10 +111,14 @@ class InvontaieController extends Controller
             if ($deleted) {
                 $r->inv_deleted = true;
                 $r->inv_deleted_at = Carbon::parse($r->inv_deleted_at)->toIso8601String();
+            } elseif ($withDeleted) {
+                $r->inv_deleted = $r->inv_deleted_at !== null;
+                $r->inv_deleted_at = $r->inv_deleted_at === null ? null : Carbon::parse($r->inv_deleted_at)->toIso8601String();
             }
         }
 
-        return response()->json($rows);
+        $response = response()->json($rows);
+        return $withDeleted ? $response->header('X-Sync-Tombstones', '1') : $response;
     }
 
     // ----------------------------
