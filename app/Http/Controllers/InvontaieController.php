@@ -43,8 +43,22 @@ class InvontaieController extends Controller
                 'i.inv_updated_at',
                 'i.inv_corrected_at',
                 'i.inv_seq',
-            ])
-            ->whereNull('i.inv_deleted_at');
+            ]);
+
+        // ?deleted=1 (administrators; legacy clients during the transition): the deleted lines instead, for the
+        // back-office "deleted lines" list and its Restore button.
+        $deleted = $request->boolean('deleted');
+        if ($deleted) {
+            if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)) {
+                return response()->json(['message' => 'Administrator rights are required.', 'code' => 'admin_required'], 403);
+            }
+            $query->leftJoin('users as d', 'd.usr_no', '=', 'i.inv_deleted_by')
+                ->addSelect(['i.inv_deleted_at', 'd.usr_nom as inv_deleted_by_nom'])
+                ->whereNotNull('i.inv_deleted_at')
+                ->orderByDesc('i.inv_deleted_at');
+        } else {
+            $query->whereNull('i.inv_deleted_at');
+        }
 
         // Employees only ever see their own lines (administrators: all).
         if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)) {
@@ -87,6 +101,10 @@ class InvontaieController extends Controller
             $r->inv_corrected = $r->inv_corrected_at !== null;
             $r->inv_corrected_at = $r->inv_corrected_at === null ? null : Carbon::parse($r->inv_corrected_at)->toIso8601String();
             $r->inv_seq = $r->inv_seq === null ? null : (int) $r->inv_seq;
+            if ($deleted) {
+                $r->inv_deleted = true;
+                $r->inv_deleted_at = Carbon::parse($r->inv_deleted_at)->toIso8601String();
+            }
         }
 
         return response()->json($rows);
