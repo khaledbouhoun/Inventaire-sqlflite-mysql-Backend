@@ -8,7 +8,7 @@
 #
 # Environment secrets:
 #   SSH_PRIVATE_KEY   private key of the GitHub Actions key for that server
-#   SSH_HOST          e.g. solaris.octenium.net
+#   SSH_HOST          the server host name or IP
 #   SSH_PORT          e.g. 5804
 #   SSH_USER          the cPanel user
 #   SSH_KNOWN_HOSTS   output of: ssh-keyscan -p <port> <host>

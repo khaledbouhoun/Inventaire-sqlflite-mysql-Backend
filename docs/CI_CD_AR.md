@@ -6,8 +6,8 @@
 
 | العميل (Environment) | السيرفر | المجلد | الدومين |
 |---|---|---|---|
-| `zakawatt` | `solaris.octenium.net` منفذ 5804، مستخدم `fkserart` | `~/inventaire_backend` | `inventaire.zakawatt.com` |
-| `wiffak` | `141.95.169.63` منفذ 5804، مستخدم `softel` | `~/wiffak_inventaire_backend` | `wiffak.softel.dz` |
+| `zakawatt` | سيرفر Octenium (cPanel) | `~/inventaire_backend` | `inventaire.zakawatt.com` |
+| `wiffak` | سيرفر Softel (cPanel) | `~/wiffak_inventaire_backend` | `wiffak.softel.dz` |
 
 لكل عميل `.env` خاص به (قاعدة بيانات، `APP_KEY`، `APP_API_KEY`) ونسخه الاحتياطية على سيرفره.
 
@@ -88,16 +88,16 @@ chmod 600 ~/.ssh/authorized_keys
 اختبر من جهازك:
 
 ```bash
-ssh -i github_deploy_key -p 5804 fkserart@solaris.octenium.net "echo ok"
+ssh -i github_deploy_key -p <port> <user>@<host> "echo ok"
 ```
 
 ### 5. الحصول على بصمة السيرفر (known_hosts)
 
 ```bash
-ssh-keyscan -p 5804 solaris.octenium.net
+ssh-keyscan -p <port> <host>
 ```
 
-انسخ **كل** الأسطر الناتجة (تبدأ بـ `[solaris.octenium.net]:5804 ...`).
+انسخ **كل** الأسطر الناتجة (تبدأ بـ `[<host>]:<port> ...`).
 
 ### 6. إضافة الأسرار في GitHub (Environment لكل عميل)
 
@@ -108,10 +108,10 @@ ssh-keyscan -p 5804 solaris.octenium.net
 | الاسم | zakawatt | wiffak |
 |---|---|---|
 | `SSH_PRIVATE_KEY` | محتوى المفتاح الخاص لهذا السيرفر | محتوى المفتاح الخاص لهذا السيرفر |
-| `SSH_HOST` | `solaris.octenium.net` | `141.95.169.63` |
-| `SSH_PORT` | `5804` | `5804` |
-| `SSH_USER` | `fkserart` | `softel` |
-| `SSH_KNOWN_HOSTS` | ناتج `ssh-keyscan -p 5804 solaris.octenium.net` | ناتج `ssh-keyscan -p 5804 141.95.169.63` |
+| `SSH_HOST` | `<host>` | `<host>` |
+| `SSH_PORT` | المنفذ | المنفذ |
+| `SSH_USER` | مستخدم cPanel | مستخدم cPanel |
+| `SSH_KNOWN_HOSTS` | ناتج `ssh-keyscan -p <port> <host>` | ناتج `ssh-keyscan -p <port> <host>` |
 
 **Environment variables** ← Add variable:
 
@@ -179,7 +179,7 @@ git status               # يجب ألا يظهر أي ملف معدّل
 git update-index --skip-worktree public/.htaccess
 ```
 
-ثم من جهازك: مفتاح GitHub Actions لهذا السيرفر (الخطوات 3 و 4)، و `ssh-keyscan -p 5804 141.95.169.63`، ثم بيئة `wiffak` في GitHub (الخطوة 6).
+ثم من جهازك: مفتاح GitHub Actions لهذا السيرفر (الخطوات 3 و 4)، و `ssh-keyscan -p <port> <host>`، ثم بيئة `wiffak` في GitHub (الخطوة 6).
 
 **الترتيب مهم:** أنشئ البيئتين `zakawatt` و `wiffak` كاملتين **قبل** دمج هذا التعديل في `main`. إذا نقصت بيئة، يتوقف النشر عليها بأمان (لا يتغير شيء في ذلك السيرفر)، ويستمر النشر على الآخر.
 
