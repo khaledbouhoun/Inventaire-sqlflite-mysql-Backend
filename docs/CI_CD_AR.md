@@ -169,7 +169,14 @@ composer install --no-dev --optimize-autoloader
 cp .env.example .env     # ثم عدّل: APP_URL=https://wifaq.softel.dz و DB_* لقاعدة wifaq و APP_API_KEY جديد
 php artisan key:generate
 php artisan migrate --force
+git config core.fileMode false
 git status               # يجب ألا يظهر أي ملف معدّل
+```
+
+إذا أضاف cPanel سطر PHP في `public/.htaccess` (عند اختيار PHP 8.3 للدومين)، سيظهر الملف معدّلاً ويرفض السكربت النشر. احتفظ بسطر cPanel وأخبر git أن يتجاهل الملف، كما على سيرفر zakawatt:
+
+```bash
+git update-index --skip-worktree public/.htaccess
 ```
 
 ثم من جهازك: مفتاح GitHub Actions لهذا السيرفر (الخطوات 3 و 4)، و `ssh-keyscan -p 5804 141.95.169.63`، ثم بيئة `wifaq` في GitHub (الخطوة 6).
