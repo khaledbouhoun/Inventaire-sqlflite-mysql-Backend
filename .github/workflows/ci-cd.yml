@@ -1,19 +1,24 @@
-# Tests on every push and pull request. Deploys to the cPanel server when the
-# tests pass on main. Setup: docs/CI_CD_AR.md (Arabic).
+# Tests on every push and pull request. When the tests pass on main, deploys
+# the same commit to every client server listed in DEPLOY_TARGETS below.
+# Setup: docs/CI_CD_AR.md (Arabic).
 #
-# Secrets (Settings > Secrets and variables > Actions > Secrets):
-#   SSH_PRIVATE_KEY   private key of the dedicated GitHub Actions key
+# One GitHub Environment per server (Settings > Environments), named exactly
+# like its entry in DEPLOY_TARGETS. Put these INSIDE each environment, not at
+# repository level, so one server can never fall back to another's values.
+#
+# Environment secrets:
+#   SSH_PRIVATE_KEY   private key of the GitHub Actions key for that server
 #   SSH_HOST          e.g. solaris.octenium.net
 #   SSH_PORT          e.g. 5804
 #   SSH_USER          the cPanel user
 #   SSH_KNOWN_HOSTS   output of: ssh-keyscan -p <port> <host>
-# Variables (same page, Variables tab), all optional:
-#   DEPLOY_PATH       clone on the server, relative to home (default inventaire_backend)
-#   SERVER_PHP_BIN    PHP CLI >= 8.3 on the server (default php). On this
-#                     cPanel host the plain `php` is 8.1, so set e.g.
-#                     /opt/alt/php83/usr/bin/php
-#   COMPOSER_BIN      composer.phar on the server (default ~/composer.phar)
-#   HEALTHCHECK_URL   e.g. https://inventaire.zakawatt.com/api/test, checked after deploy
+# Environment variables:
+#   DEPLOY_TARGET     required: the environment's own name (safety check)
+#   DEPLOY_PATH       required: clone on the server, relative to home
+#   SERVER_PHP_BIN    PHP CLI >= 8.3 (default php), e.g. /opt/alt/php83/usr/bin/php
+#   COMPOSER_BIN      composer.phar (default ~/composer.phar, then `composer`)
+#   HEALTHCHECK_URL   e.g. https://inventaire.zakawatt.com/api/test
+# Repository variable:
 #   DEPLOY_MODE       ssh (default) or pull (see docs: server cron fallback)
 
 name: ci-cd
@@ -22,9 +27,15 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Server to deploy (all, or one environment name)'
+        default: all
 
 env:
   DEPLOY_BRANCH: main
+  # Every client server. Add a name here and an environment with that name.
+  DEPLOY_TARGETS: '["zakawatt", "wifaq"]'
 
 permissions:
   contents: read
@@ -95,22 +106,57 @@ jobs:
           php artisan key:generate
       - run: php artisan test
 
-  # Default mode: GitHub connects to the server over SSH and runs the deploy.
-  deploy:
-    name: Deploy to cPanel (SSH)
-    needs: [tests-sqlite, tests-mysql]
+  targets:
+    name: Choose servers
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       vars.DEPLOY_MODE != 'pull'
     runs-on: ubuntu-latest
-    environment: production
+    outputs:
+      list: ${{ steps.pick.outputs.list }}
+    steps:
+      - id: pick
+        env:
+          WANTED: ${{ inputs.target || 'all' }}
+        run: |
+          if [ "$WANTED" = all ]; then
+            list="$DEPLOY_TARGETS"
+          else
+            list=$(jq -c --arg t "$WANTED" 'map(select(. == $t))' <<< "$DEPLOY_TARGETS")
+            [ "$list" != "[]" ] || { echo "::error::unknown target $WANTED, expected one of $DEPLOY_TARGETS"; exit 1; }
+          fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "Deploying to: $list"
+
+  # Default mode: GitHub connects to each server over SSH and runs the deploy.
+  deploy:
+    name: Deploy to ${{ matrix.target }}
+    needs: [tests-sqlite, tests-mysql, targets]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false        # one server failing does not stop the others
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.list) }}
+    environment: ${{ matrix.target }}
     concurrency:
-      group: deploy-production
+      group: deploy-${{ matrix.target }}
       cancel-in-progress: false
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check this environment is the right server
+        env:
+          TARGET: ${{ matrix.target }}
+          DECLARED: ${{ vars.DEPLOY_TARGET }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+        run: |
+          if [ "$DECLARED" != "$TARGET" ]; then
+            echo "::error::Environment '$TARGET' must define the variable DEPLOY_TARGET=$TARGET (found '$DECLARED'). Nothing was deployed."
+            exit 1
+          fi
+          [ -n "$DEPLOY_PATH" ] || { echo "::error::Environment '$TARGET' has no DEPLOY_PATH variable"; exit 1; }
 
       - name: Check secrets
         env:
@@ -163,7 +209,7 @@ jobs:
 
       - name: Deploy
         env:
-          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'inventaire_backend' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
           PHP_BIN: ${{ vars.SERVER_PHP_BIN || 'php' }}
           COMPOSER_BIN: ${{ vars.COMPOSER_BIN || '' }}
         run: |
