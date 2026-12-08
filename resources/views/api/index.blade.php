@@ -37,7 +37,7 @@
     <div class="head">
       <p class="eyebrow">API Service</p>
       <h1 id="title">Inventaire API</h1>
-      <p class="lead">Backend API is running</p>
+      <p class="lead">Backend API is running .</p>
     </div>
 
     <dl>
