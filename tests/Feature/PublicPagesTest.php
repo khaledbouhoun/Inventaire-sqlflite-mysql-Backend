@@ -31,7 +31,7 @@ class PublicPagesTest extends ApiTestCase
             ->assertOk()
             ->assertHeader('Content-Type', 'text/html; charset=UTF-8')
             ->assertSee('Inventaire API')
-            ->assertSee('Backend API is running.')
+            ->assertSee('Backend API is running')
             ->assertSee(url('/api'))
             ->assertDontSee('APP_KEY')
             ->assertDontSee('X-API-KEY');

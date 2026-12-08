@@ -25,3 +25,4 @@ yarn-error.log
 *.sql
 !/invontaie.sql
 !/tools/migration-rehearsal/*.sql
+.phpunit.result.cache
