@@ -13,6 +13,6 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
-Route::get('/', function () {
-    return view('welcome');
-});
+// No web homepage: this application is an API backend. Every web URL,
+// including /, renders the branded 404 page (resources/views/errors/404.blade.php).
+// The API landing page is GET /api (routes/api.php).
