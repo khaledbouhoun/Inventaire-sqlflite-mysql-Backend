@@ -23,12 +23,14 @@ class Product extends Model
         'prd_nom',
         'prd_qte',
         'prd_qr',
+        'prd_barcode',
     ];
 
     protected $casts = [
         'prd_no' => 'string',
         'prd_nom' => 'string',
         'prd_qte' => 'float',
+        'prd_barcode' => 'string',
     ];
 
     // Relations

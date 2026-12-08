@@ -8,6 +8,7 @@ use App\Http\Controllers\ProductController;
 use App\Http\Controllers\LemplacementController;
 use App\Http\Controllers\GestQrController;
 use App\Http\Controllers\InvontaieController;
+use App\Http\Controllers\SettingsController;
 
 /*
 |--------------------------------------------------------------------------
@@ -57,6 +58,12 @@ Route::middleware('api.key')->group(function () {
         Route::post('/update', [UserController::class, 'updateuser']);
       });
     });
+
+    // -------------------------------
+    // Client settings (client_mode: qr | barcode)
+    // -------------------------------
+    Route::get('/settings', [SettingsController::class, 'show']);
+    Route::post('/settings', [SettingsController::class, 'update'])->middleware('admin');
 
     // -------------------------------
     // Product Routes

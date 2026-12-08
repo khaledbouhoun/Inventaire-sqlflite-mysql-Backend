@@ -38,6 +38,23 @@ abstract class Controller
         return $actor !== null && ($actor->isAdmin() || (int) $actor->getKey() === (int) $usrNo);
     }
 
+    /**
+     * Barcode client mode: employees may not generate QR labels.
+     * 422 (not 403) on purpose: installed phones treat any other 403 as a
+     * rejected session and stop syncing; a 422 only marks that one QR
+     * record as refused ("À vérifier") and the inventory keeps syncing.
+     */
+    protected function qrGenerationDisabled(): JsonResponse
+    {
+        $message = 'QR generation is turned off for this client (barcode mode).';
+        return response()->json([
+            'status' => 'error',
+            'code' => 'qr_generation_disabled',
+            'message' => $message,
+            'errors' => ['client_mode' => [$message]],
+        ], 422);
+    }
+
     protected function forbiddenEmployee(): JsonResponse
     {
         return response()->json([

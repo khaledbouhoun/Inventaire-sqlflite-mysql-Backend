@@ -25,6 +25,8 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
     private string $qteKey;
     private string $delimiter;
     private string $inputEncoding;
+    /** Row key of the barcode column; null when no barcode column was chosen. */
+    private ?string $barcodeKey;
 
     /** Longest designation the products.prd_nom column accepts (characters). */
     public const MAX_NAME_LENGTH = 255;
@@ -32,18 +34,36 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
     /** Column letter of the code header, found while binding the heading row. */
     private ?string $codeColumnLetter = null;
 
+    /** Column letter of the barcode header (kept as text: leading zeros, 13+ digits). */
+    private ?string $barcodeColumnLetter = null;
+
+    /** True once the heading row was read. */
+    private bool $headingSeen = false;
+
+    /** Longest barcode products.prd_barcode accepts. */
+    public const MAX_BARCODE_LENGTH = 191;
+
     public function __construct(
         ?string $codeColumn = null,
         ?string $designationColumn = null,
         ?string $qteColumn = null,
         string $delimiter = ',',
-        string $inputEncoding = 'UTF-8'
+        string $inputEncoding = 'UTF-8',
+        ?string $barcodeColumn = null
     ) {
         $this->codeKey = $this->toKey($codeColumn, 'code');
         $this->designationKey = $this->toKey($designationColumn, 'designation');
         $this->qteKey = $this->toKey($qteColumn, 'qte');
         $this->delimiter = $delimiter;
         $this->inputEncoding = $inputEncoding;
+        $barcodeKey = $this->toKey($barcodeColumn, '');
+        $this->barcodeKey = trim((string) $barcodeColumn) === '' || $barcodeKey === '' ? null : $barcodeKey;
+    }
+
+    /** A barcode column was asked for but the file has no such header. */
+    public function missingBarcodeColumn(): bool
+    {
+        return $this->barcodeKey !== null && $this->headingSeen && $this->barcodeColumnLetter === null;
     }
 
     /**
@@ -151,15 +171,21 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
     {
         // Heading row: remember which column holds the code header, wherever it is.
         if ($cell->getRow() === 1) {
-            if ($this->toKey((string) $value, '') === $this->codeKey) {
+            $this->headingSeen = true;
+            $key = $this->toKey((string) $value, '');
+            if ($key === $this->codeKey) {
                 $this->codeColumnLetter = $cell->getColumn();
+            }
+            if ($this->barcodeKey !== null && $key === $this->barcodeKey) {
+                $this->barcodeColumnLetter = $cell->getColumn();
             }
             $cell->setValueExplicit((string) $value, DataType::TYPE_STRING);
             return true;
         }
 
         // Data rows: always bind the code column as a string so leading zeros survive.
-        if ($this->codeColumnLetter !== null && $cell->getColumn() === $this->codeColumnLetter) {
+        if (($this->codeColumnLetter !== null && $cell->getColumn() === $this->codeColumnLetter)
+            || ($this->barcodeColumnLetter !== null && $cell->getColumn() === $this->barcodeColumnLetter)) {
             $cell->setValueExplicit($value === null ? '' : (string) $value, DataType::TYPE_STRING);
             return true;
         }
@@ -175,6 +201,13 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
         $productCode = $productCode === null ? null : trim((string) $productCode);
         $productName = $row[$this->designationKey] ?? null;
         $productQte = $this->normalizeQte($row[$this->qteKey] ?? null);
+        // Barcode: only when a barcode column was chosen. An empty cell keeps
+        // the product's current barcode (never erased by an import).
+        $barcode = null;
+        if ($this->barcodeKey !== null) {
+            $barcode = trim((string) ($row[$this->barcodeKey] ?? ''));
+            $barcode = $barcode === '' ? null : $barcode;
+        }
 
         try {
             if (empty($productCode) || empty($productName)) {
@@ -199,6 +232,19 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
                 ];
                 return null;
             }
+            if ($barcode !== null && (!mb_check_encoding($barcode, 'UTF-8') || mb_strlen($barcode) > self::MAX_BARCODE_LENGTH)) {
+                $this->results[] = $this->result($productCode, $productName, $productQte, $barcode,
+                    'Invalid barcode (not UTF-8 or longer than ' . self::MAX_BARCODE_LENGTH . ' characters): row not imported', 'failed');
+                return null;
+            }
+            if ($barcode !== null) {
+                $owner = Product::where('prd_barcode', $barcode)->where('prd_no', '!=', $productCode)->value('prd_no');
+                if ($owner !== null) {
+                    $this->results[] = $this->result($productCode, $productName, $productQte, $barcode,
+                        "Barcode {$barcode} already used by product {$owner}: row not imported", 'failed');
+                    return null;
+                }
+            }
             if (mb_strlen($productName) > self::MAX_NAME_LENGTH || mb_strlen($productCode) > 255) {
                 $this->results[] = [
                     'prd_no' => $productCode,
@@ -217,56 +263,48 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
                 $sameName = trim((string) $existing->prd_nom) === trim((string) $productName);
                 $existingQte = $existing->prd_qte === null ? null : round((float) $existing->prd_qte, 2);
                 $sameQte = $existingQte === $productQte;
+                $sameBarcode = $barcode === null || (string) $existing->prd_barcode === $barcode;
 
-                // SAME NAME AND SAME QTE → SKIP
-                if ($sameName && $sameQte) {
-
-                    $this->results[] = [
-                        'prd_no' => (string) $productCode,
-                        'prd_nom' => (string) $productName,
-                        'prd_qte' => $productQte,
-                        'reason' => 'Already exists (same name and qte)',
-                        'status' => 'skipped'
-                    ];
+                // SAME NAME, QTE AND BARCODE → SKIP
+                if ($sameName && $sameQte && $sameBarcode) {
+                    $this->results[] = $this->result($productCode, $productName, $productQte, $barcode ?? $existing->prd_barcode,
+                        'Already exists (same name and qte' . ($barcode !== null ? ' and barcode' : '') . ')', 'skipped');
                     return null;
                 }
 
-                // NAME OR QTE CHANGED → UPDATE
+                // NAME, QTE OR BARCODE CHANGED → UPDATE
                 $existing->prd_nom = $productName;
                 $existing->prd_qte = $productQte;
+                if ($barcode !== null) {
+                    $existing->prd_barcode = $barcode;
+                }
                 $existing->save();
 
                 $changed = [];
                 if (!$sameName) $changed[] = 'name';
                 if (!$sameQte) $changed[] = 'qte';
+                if (!$sameBarcode) $changed[] = 'barcode';
 
-                $this->results[] = [
-                    'prd_no' => (string) $productCode,
-                    'prd_nom' => (string) $productName,
-                    'prd_qte' => $productQte,
-                    'reason' => 'Updated (' . implode(' and ', $changed) . ' changed)',
-                    'status' => 'updated'
-                ];
+                $this->results[] = $this->result($productCode, $productName, $productQte, $existing->prd_barcode,
+                    'Updated (' . implode(' and ', $changed) . ' changed)', 'updated');
                 return null;
             }
 
             // CREATE NEW. Saved here, inside the try, so a database error is
             // reported for this row instead of being swallowed by onError()
             // after the row was already listed as created.
-            $product = new Product([
+            $attributes = [
                 'prd_no' => (string) $productCode,
                 'prd_nom' => (string) $productName,
                 'prd_qte' => $productQte,
-            ]);
+            ];
+            if ($barcode !== null) {
+                $attributes['prd_barcode'] = $barcode;
+            }
+            $product = new Product($attributes);
             $product->save();
 
-            $this->results[] = [
-                'prd_no' => (string) $productCode,
-                'prd_nom' => (string) $productName,
-                'prd_qte' => $productQte,
-                'reason' => 'Created successfully',
-                'status' => 'success'
-            ];
+            $this->results[] = $this->result($productCode, $productName, $productQte, $barcode, 'Created successfully', 'success');
 
             return null;
 
@@ -287,6 +325,22 @@ class ProductsImport extends DefaultValueBinder implements ToModel, WithHeadingR
     }
 
 
+
+    /** One line of the import report; prd_barcode only when it has one. */
+    private function result($code, $name, $qte, ?string $barcode, string $reason, string $status): array
+    {
+        $line = [
+            'prd_no' => (string) $code,
+            'prd_nom' => (string) $name,
+            'prd_qte' => $qte,
+            'reason' => $reason,
+            'status' => $status,
+        ];
+        if ($barcode !== null && $barcode !== '') {
+            $line['prd_barcode'] = $barcode;
+        }
+        return $line;
+    }
 
     /**
      * Turn the CSV "qte" cell into a float rounded to 2 decimals, or null

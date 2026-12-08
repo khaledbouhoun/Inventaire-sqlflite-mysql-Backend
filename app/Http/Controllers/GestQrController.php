@@ -7,6 +7,7 @@ use App\Models\GestQr;
 use App\Models\Product;
 use App\Rules\Utf8Text;
 use App\Services\InventoryWriter;
+use App\Support\ClientMode;
 use Illuminate\Support\Facades\DB;
 use Exception;
 use Illuminate\Support\Carbon;
@@ -98,6 +99,10 @@ class GestQrController extends Controller
     // ----------------------------
     public function store(Request $request)
     {
+        // Barcode client mode: no QR generation by employees.
+        if (!$this->isLegacy($request) && !$this->actorIsAdmin($request) && !ClientMode::qrGenerationEnabled()) {
+            return $this->qrGenerationDisabled();
+        }
         // 0. The record belongs to the authenticated employee (never trusted
         //    from the body).
         if (!$this->isLegacy($request)) {
@@ -204,6 +209,10 @@ class GestQrController extends Controller
     // record and leaves the product with the same QR value.
     public function generate(Request $request)
     {
+        // Barcode client mode: no QR generation by employees.
+        if (!$this->isLegacy($request) && !$this->actorIsAdmin($request) && !ClientMode::qrGenerationEnabled()) {
+            return $this->qrGenerationDisabled();
+        }
         // Same ownership rule as store(): the record belongs to the
         // authenticated employee, never to the one named in the body.
         if (!$this->isLegacy($request)) {
