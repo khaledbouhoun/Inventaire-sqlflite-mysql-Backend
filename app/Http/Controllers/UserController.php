@@ -144,7 +144,10 @@ class UserController extends Controller
     // ---------------------------------------------------------------------
     public function logout(Request $request)
     {
-        $this->actor($request)?->currentAccessToken()?->delete();
+        $token = $this->actor($request)?->currentAccessToken();
+        if ($token instanceof \Laravel\Sanctum\PersonalAccessToken) {
+            $token->delete();
+        }
         return response()->json(['message' => 'Logged out successfully']);
     }
 
