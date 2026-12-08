@@ -35,7 +35,7 @@ on:
 env:
   DEPLOY_BRANCH: main
   # Every client server. Add a name here and an environment with that name.
-  DEPLOY_TARGETS: '["zakawatt", "wifaq"]'
+  DEPLOY_TARGETS: '["zakawatt", "wiffak"]'
 
 permissions:
   contents: read

@@ -7,7 +7,7 @@
 | العميل (Environment) | السيرفر | المجلد | الدومين |
 |---|---|---|---|
 | `zakawatt` | `solaris.octenium.net` منفذ 5804، مستخدم `fkserart` | `~/inventaire_backend` | `inventaire.zakawatt.com` |
-| `wifaq` | `141.95.169.63` منفذ 5804، مستخدم `softel` | `~/wifaq_inventaire_backend` | `wifaq.softel.dz` |
+| `wiffak` | `141.95.169.63` منفذ 5804، مستخدم `softel` | `~/wiffak_inventaire_backend` | `wiffak.softel.dz` |
 
 لكل عميل `.env` خاص به (قاعدة بيانات، `APP_KEY`، `APP_API_KEY`) ونسخه الاحتياطية على سيرفره.
 
@@ -101,11 +101,11 @@ ssh-keyscan -p 5804 solaris.octenium.net
 
 ### 6. إضافة الأسرار في GitHub (Environment لكل عميل)
 
-في المستودع: **Settings ← Environments ← New environment**، واسم البيئة **بالضبط** مثل اسمها في الجدول أعلاه (`zakawatt` أو `wifaq`). ثم داخل البيئة:
+في المستودع: **Settings ← Environments ← New environment**، واسم البيئة **بالضبط** مثل اسمها في الجدول أعلاه (`zakawatt` أو `wiffak`). ثم داخل البيئة:
 
 **Environment secrets** ← Add secret:
 
-| الاسم | zakawatt | wifaq |
+| الاسم | zakawatt | wiffak |
 |---|---|---|
 | `SSH_PRIVATE_KEY` | محتوى المفتاح الخاص لهذا السيرفر | محتوى المفتاح الخاص لهذا السيرفر |
 | `SSH_HOST` | `solaris.octenium.net` | `141.95.169.63` |
@@ -115,12 +115,12 @@ ssh-keyscan -p 5804 solaris.octenium.net
 
 **Environment variables** ← Add variable:
 
-| الاسم | zakawatt | wifaq |
+| الاسم | zakawatt | wiffak |
 |---|---|---|
-| `DEPLOY_TARGET` | `zakawatt` | `wifaq` |
-| `DEPLOY_PATH` | `inventaire_backend` | `wifaq_inventaire_backend` |
+| `DEPLOY_TARGET` | `zakawatt` | `wiffak` |
+| `DEPLOY_PATH` | `inventaire_backend` | `wiffak_inventaire_backend` |
 | `SERVER_PHP_BIN` | `/opt/alt/php83/usr/bin/php` | (اتركه فارغاً: `php` هناك هو 8.3) |
-| `HEALTHCHECK_URL` | `https://inventaire.zakawatt.com/api/test` | `https://wifaq.softel.dz/api/test` |
+| `HEALTHCHECK_URL` | `https://inventaire.zakawatt.com/api/test` | `https://wiffak.softel.dz/api/test` |
 
 - `DEPLOY_TARGET` **إلزامي** ويجب أن يساوي اسم البيئة. هذا حماية: إذا نسيت إعداد بيئة، يتوقف النشر عليها ولا يُرسل الكود إلى سيرفر خاطئ.
 - ضع كل شيء **داخل البيئة** وليس في Repository secrets. GitHub يستعمل قيمة المستودع إذا غابت قيمة البيئة، فقد يأخذ عميل بيانات عميل آخر. لذلك **بعد** إنشاء بيئة `zakawatt` انقل إليها الأسرار والمتغيرات القديمة، ثم احذفها من تبويب Repository (ما عدا `DEPLOY_MODE` إن وُجد).
@@ -139,9 +139,9 @@ Settings ← Environments ← اختر البيئة ← Required reviewers ← �
 
 كل `push` أو دمج Pull Request في **`main`** = اختبارات، ثم نشر على **كل** السيرفرات. العمل غير المكتمل يبقى في فروع أخرى (تُختبر فقط ولا تُنشر).
 
-يدوياً: تبويب **Actions** ← `ci-cd` ← **Run workflow** ← الفرع `main`، وفي خانة `target` اكتب `all` أو اسم عميل واحد (`wifaq` مثلاً) لنشره وحده.
+يدوياً: تبويب **Actions** ← `ci-cd` ← **Run workflow** ← الفرع `main`، وفي خانة `target` اكتب `all` أو اسم عميل واحد (`wiffak` مثلاً) لنشره وحده.
 
-تابع التقدم في تبويب **Actions**: ستجد مهمة `Deploy to zakawatt` ومهمة `Deploy to wifaq`، وكل خطوة من السكربت تظهر في سجلها.
+تابع التقدم في تبويب **Actions**: ستجد مهمة `Deploy to zakawatt` ومهمة `Deploy to wiffak`، وكل خطوة من السكربت تظهر في سجلها.
 
 ---
 
@@ -152,21 +152,21 @@ Settings ← Environments ← اختر البيئة ← Required reviewers ← �
 3. **GitHub:** بيئة جديدة باسم العميل (مثلاً `client3`) بنفس الأسرار والمتغيرات في الخطوة 6.
 4. **الكود:** أضف الاسم إلى السطر `DEPLOY_TARGETS` في `.github/workflows/ci-cd.yml`:
    ```yaml
-   DEPLOY_TARGETS: '["zakawatt", "wifaq", "client3"]'
+   DEPLOY_TARGETS: '["zakawatt", "wiffak", "client3"]'
    ```
    ثم ادمج في `main`؛ هذا الدمج ينشر على الجميع، ومنهم العميل الجديد.
 5. **تطبيقات Flutter:** للعميل build خاص من تطبيق Android و Windows، فيه `env.json` يشير إلى رابطه (`https://<الدومين>/api`) و `APP_API_KEY` الخاص به.
 
-### إعداد wifaq الآن (مرة واحدة)
+### إعداد wiffak الآن (مرة واحدة)
 
 على سيرفر Softel (`ssh softel`):
 
 ```bash
 # Deploy Key للسحب من GitHub: ssh-keygen ثم أضف .pub في GitHub ← Settings ← Deploy keys (قراءة فقط)
-cd ~ && git clone git@github.com:khaledbouhoun/inventaire-backend.git wifaq_inventaire_backend
-cd ~/wifaq_inventaire_backend
+cd ~ && git clone git@github.com:khaledbouhoun/inventaire-backend.git wiffak_inventaire_backend
+cd ~/wiffak_inventaire_backend
 composer install --no-dev --optimize-autoloader
-cp .env.example .env     # ثم عدّل: APP_URL=https://wifaq.softel.dz و DB_* لقاعدة wifaq و APP_API_KEY جديد
+cp .env.example .env     # ثم عدّل: APP_URL=https://wiffak.softel.dz و DB_* لقاعدة wiffak و APP_API_KEY جديد
 php artisan key:generate
 php artisan migrate --force
 git config core.fileMode false
@@ -179,9 +179,9 @@ git status               # يجب ألا يظهر أي ملف معدّل
 git update-index --skip-worktree public/.htaccess
 ```
 
-ثم من جهازك: مفتاح GitHub Actions لهذا السيرفر (الخطوات 3 و 4)، و `ssh-keyscan -p 5804 141.95.169.63`، ثم بيئة `wifaq` في GitHub (الخطوة 6).
+ثم من جهازك: مفتاح GitHub Actions لهذا السيرفر (الخطوات 3 و 4)، و `ssh-keyscan -p 5804 141.95.169.63`، ثم بيئة `wiffak` في GitHub (الخطوة 6).
 
-**الترتيب مهم:** أنشئ البيئتين `zakawatt` و `wifaq` كاملتين **قبل** دمج هذا التعديل في `main`. إذا نقصت بيئة، يتوقف النشر عليها بأمان (لا يتغير شيء في ذلك السيرفر)، ويستمر النشر على الآخر.
+**الترتيب مهم:** أنشئ البيئتين `zakawatt` و `wiffak` كاملتين **قبل** دمج هذا التعديل في `main`. إذا نقصت بيئة، يتوقف النشر عليها بأمان (لا يتغير شيء في ذلك السيرفر)، ويستمر النشر على الآخر.
 
 ## إذا لم يستطع GitHub الاتصال بالسيرفر (الخطة البديلة)
 
