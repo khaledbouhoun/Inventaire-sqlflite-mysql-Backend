@@ -325,6 +325,41 @@ class GestQrController extends Controller
         ], 201);
     }
 
+    // ----------------------------
+    // Products already generated at an emplacement
+    // ----------------------------
+    // GET /api/gestqr/generated?lemp_no=N
+    //
+    // The same product can sit in several emplacements, so "this product
+    // already has a QR" is decided per emplacement: the phone shows a product
+    // as generated when ANY employee generated it at the employee's own
+    // emplacement, not when it was generated somewhere else.
+    // Only product codes are returned (no other employee's records).
+    // Employees only get their own emplacement (another one answers an empty
+    // list); administrators any.
+    public function generated(Request $request)
+    {
+        $validated = $request->validate(['lemp_no' => 'required|integer']);
+        $lemp = (int) $validated['lemp_no'];
+
+        if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)) {
+            $own = $this->actor($request)?->usr_lemp;
+            if ($own === null || (int) $own !== $lemp) {
+                return response()->json(['lemp_no' => $lemp, 'products' => []]);
+            }
+        }
+
+        $products = DB::table('gestqr')
+            ->where('gqr_lemp_no', $lemp)
+            ->distinct()
+            ->orderBy('gqr_prd_no')
+            ->pluck('gqr_prd_no')
+            ->map(fn ($p) => (string) $p)
+            ->values();
+
+        return response()->json(['lemp_no' => $lemp, 'products' => $products]);
+    }
+
     private function presentRecord(GestQr $record): array
     {
         // Keep the appended *_nom / *_qr fields the 201 response always had.

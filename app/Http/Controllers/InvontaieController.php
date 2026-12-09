@@ -310,12 +310,12 @@ class InvontaieController extends Controller
         $data = $this->presentLine($line);
 
         return match ($outcome) {
-            InventoryWriter::RESTORED => response()->json([
+            InventoryWriter::RECREATED => response()->json([
                 'status' => 'success',
-                'code' => 'restored',
-                'message' => 'The deleted inventory line was restored with your value.',
+                'code' => 'created',
+                'message' => 'Invontaie created successfully',
                 'data' => $data,
-            ], 200),
+            ], 201),
             InventoryWriter::CREATED => response()->json([
                 'status' => 'success',
                 'code' => 'created',
@@ -392,9 +392,10 @@ class InvontaieController extends Controller
 
     /**
      * 409 deleted_on_server: the line was deleted on the server. With a
-     * tombstone, `data` carries its revision (send it as base_rev to restore
-     * the line with your value); without one (deleted outside the API),
-     * inv_rev is null and base_rev = 0 recreates it.
+     * tombstone (deleted by an administrator), the deletion is final for
+     * the phone: it must drop its value; only an administrator can restore
+     * the line. Without one (deleted outside the API), inv_rev is null and
+     * base_rev = 0 recreates it.
      */
     private function deletedAnswer(?Invontaie $line, array $identity)
     {
@@ -587,12 +588,12 @@ class InvontaieController extends Controller
                 if (isset($validated['base_rev']) && (int) $validated['base_rev'] !== $rev) {
                     return ['conflict', $line];
                 }
+                // inv_uuid is kept: it tells a replay of the deleted line's
+                // own uploads apart from a new count (InventoryWriter).
                 $line->fill([
                     'inv_deleted_at' => now(),
                     'inv_deleted_by' => $adminNo,
                     'inv_rev' => $rev + 1,
-                    'inv_uuid' => null,
-                    'inv_client_rev' => null,
                     'inv_updated_at' => now(),
                     'inv_seq' => SyncSequence::next(),
                 ]);
@@ -640,6 +641,10 @@ class InvontaieController extends Controller
                 $line->fill([
                     'inv_deleted_at' => null,
                     'inv_deleted_by' => null,
+                    // A phone's edit made before the deletion must not
+                    // overwrite the restored value as "same writer".
+                    'inv_uuid' => null,
+                    'inv_client_rev' => null,
                     'inv_rev' => (int) ($line->inv_rev ?? 1) + 1,
                     'inv_updated_at' => now(),
                     'inv_seq' => SyncSequence::next(),

@@ -16,8 +16,9 @@ use Illuminate\Support\Facades\DB;
  *  - a revision-aware client sends inv_uuid + inv_client_rev (+ base_rev);
  *  - legacy clients (no inv_uuid) may only write lines that no up-to-date
  *    client wrote and no administrator corrected;
- *  - a deleted line is a tombstone: no upload revives it unless the client
- *    proves it saw the deletion (base_rev = the tombstone's revision); a
+ *  - a deleted line is a tombstone: the administrator's deletion wins over
+ *    every upload based on the deleted line; only a new count (no base_no,
+ *    no base_rev, another inv_uuid) is stored again; a
  *    client whose copy came from a known server line (base_no + base_rev >= 1)
  *    never recreates a line that is missing entirely (deleted outside the
  *    API) unless it sends base_rev = 0, its explicit "recreate" decision.
@@ -38,8 +39,8 @@ class InventoryWriter
     public const UPGRADE_REQUIRED = 'upgrade_required';
     /** The line was deleted on the server (tombstone, or row gone). */
     public const DELETED = 'deleted';
-    /** A tombstone revived by an explicit "keep my value" decision. */
-    public const RESTORED = 'restored';
+    /** A tombstone replaced by a new count started after the deletion. */
+    public const RECREATED = 'recreated';
 
     /**
      * @return array{0: string, 1: ?Invontaie} (null only for DELETED of a missing row)
@@ -121,16 +122,31 @@ class InventoryWriter
         $currentRev = (int) ($existing->inv_rev ?? 1);
 
         if ($existing->inv_deleted_at !== null) {
-            if ($revisionAware && $baseRev === $currentRev) {
-                // The employee saw the deletion and chose to keep their value.
+            // An administrator deleted this line: the deletion wins. No value
+            // based on the deleted line (an edit made offline, a replay, an
+            // automatic "keep my value") can bring it back; only the
+            // administrator's restore can (POST /invontaies/{id}/restore).
+            //
+            // The one exception is a NEW count: a line the phone started from
+            // scratch (no server line behind it: no base_no, base_rev empty)
+            // with another edit id than the deleted line. That is the employee
+            // counting the product again after the deletion.
+            $freshCount = $revisionAware
+                && $baseNo === null
+                && ($baseRev === null || $baseRev === 0)
+                && !($existing->inv_uuid !== null && hash_equals((string) $existing->inv_uuid, (string) $uuid));
+            if ($freshCount) {
                 $existing->fill($values + [
+                    'inv_date' => $v['inv_date'] ?? now(),
                     'inv_rev' => $currentRev + 1,
                     'inv_seq' => SyncSequence::next(),
                     'inv_deleted_at' => null,
                     'inv_deleted_by' => null,
+                    'inv_corrected_at' => null,
+                    'inv_corrected_by' => null,
                 ]);
                 $existing->save();
-                return [self::RESTORED, $existing->fresh()];
+                return [self::RECREATED, $existing->fresh()];
             }
             return [self::DELETED, $existing];
         }

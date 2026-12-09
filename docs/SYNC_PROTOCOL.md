@@ -181,8 +181,8 @@ included**:
 
 | Server state | Request | Answer |
 |---|---|---|
-| Tombstone | revision-aware, `base_rev` = tombstone `inv_rev` | line restored with the new value, 200 `code: restored` |
-| Tombstone | anything else (older `base_rev`, replay, legacy client) | 409 `code: deleted_on_server`, `server` = tombstone |
+| Tombstone | new count: revision-aware, no `base_no`, `base_rev` null or 0, `inv_uuid` ≠ the deleted line's | stored again with the new value, 201 `code: created` |
+| Tombstone | anything else (edit of the deleted line, any `base_rev`, replay, legacy client) | 409 `code: deleted_on_server`, `server` = tombstone |
 | No line | revision-aware, `base_rev > 0` **and** `base_no` | 409 `deleted_on_server`, `server.inv_rev: null` (deleted outside the API) |
 | No line | `base_rev` null or 0, or no `base_no` | created, 201 |
 | Live line, `inv_no ≠ base_no` | revision-aware | 409 `stale_revision` (the line was deleted and replaced) |
@@ -191,9 +191,15 @@ included**:
 "no line" rule because phones migrated from 1.0.0 carry `inv_rev = 1` on
 records that were never uploaded.
 
-A phone that wants to keep its value after a deletion sends the tombstone's
-`inv_rev` as `base_rev` (or `base_rev = 0` after a deletion outside the API).
-That is an explicit user decision; nothing is recreated automatically.
+Since 2026-12-09 an administrator's deletion is final for the phones: a
+value based on the deleted line (an edit made offline, or the tombstone's
+`inv_rev` sent back as `base_rev`) never revives it. The phone drops its
+value (kept in its conflict history) and only the administrator can restore
+the line (`POST /invontaies/{id}/restore`). A product counted again from
+scratch after the deletion is a new count and is stored. The tombstone keeps
+`inv_uuid` so a replay of the deleted line's own uploads is told apart from a
+new count; a restore clears it. After a deletion outside the API (no row),
+`base_rev = 0` still recreates the line.
 
 ### Catalog deletions: 409 `in_use`
 
