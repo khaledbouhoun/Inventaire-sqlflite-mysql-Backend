@@ -101,19 +101,37 @@ class RemoteDeletionTest extends ApiTestCase
         $this->assertNotNull(DB::table('invontaie')->value('inv_deleted_at'));
     }
 
-    public function test_employee_keeps_their_value_explicitly_after_seeing_the_deletion(): void
+    public function test_admin_deletion_wins_over_an_offline_edit_even_when_the_phone_insists(): void
+    {
+        // Reported 2026-12-09: the phone edited the line offline, the
+        // administrator deleted it, and the upload brought it back.
+        $no = $this->confirmed120();
+        $this->asAdmin('DELETE', "/api/invontaies/{$no}")->assertOk();
+        $tombRev = $this->api('POST', '/api/invontaies', $this->line(['inv_exp' => '130', 'inv_qte' => 130, 'inv_client_rev' => 3, 'base_rev' => 2, 'base_no' => $no]))
+            ->assertStatus(409)->assertJsonPath('code', 'deleted_on_server')->json('data.inv_rev');
+
+        // App 1.3.0 then resent its value based on the tombstone revision: refused now.
+        $this->api('POST', '/api/invontaies', $this->line(['inv_exp' => '130', 'inv_qte' => 130, 'inv_client_rev' => 4, 'base_rev' => $tombRev, 'base_no' => $no]))
+            ->assertStatus(409)->assertJsonPath('code', 'deleted_on_server');
+        $this->api('POST', '/api/invontaies', $this->line(['inv_exp' => '130', 'inv_qte' => 130, 'inv_client_rev' => 5, 'base_rev' => $tombRev]))
+            ->assertStatus(409)->assertJsonPath('code', 'deleted_on_server');
+
+        $row = DB::table('invontaie')->where('inv_no', $no)->first();
+        $this->assertNotNull($row->inv_deleted_at, 'still deleted');
+        $this->assertEquals(120.0, (float) $row->inv_qte);
+        $this->api('GET', '/api/invontaies')->assertJsonCount(0);
+    }
+
+    public function test_a_new_count_after_the_deletion_is_stored(): void
     {
         $no = $this->confirmed120();
         $this->asAdmin('DELETE', "/api/invontaies/{$no}")->assertOk();
-        $tombRev = $this->api('POST', '/api/invontaies', $this->line(['inv_exp' => '130', 'inv_qte' => 130, 'inv_client_rev' => 3, 'base_rev' => 2]))
-            ->assertStatus(409)->json('data.inv_rev');
 
-        // "Keep my value": resend based on the tombstone revision it was shown.
-        $this->api('POST', '/api/invontaies', $this->line(['inv_exp' => '130', 'inv_qte' => 130, 'inv_client_rev' => 4, 'base_rev' => $tombRev]))
-            ->assertOk()->assertJsonPath('code', 'restored')->assertJsonPath('data.inv_deleted', false)
-            ->assertJsonPath('data.inv_rev', $tombRev + 1)->assertJsonPath('data.inv_qte', 130);
-
-        $this->assertSame($no, (int) DB::table('invontaie')->value('inv_no'), 'same line, not a duplicate');
+        // The phone dropped its copy, then the employee counted the product again.
+        $this->api('POST', '/api/invontaies', $this->line(['inv_uuid' => 'phone-a-recount', 'inv_exp' => '40', 'inv_qte' => 40]))
+            ->assertCreated()->assertJsonPath('code', 'created')->assertJsonPath('data.inv_deleted', false)
+            ->assertJsonPath('data.inv_qte', 40)->assertJsonPath('data.inv_no', $no);
+        $this->assertSame(1, DB::table('invontaie')->count(), 'same row, not a duplicate');
         $this->api('GET', '/api/invontaies')->assertJsonCount(1);
     }
 
