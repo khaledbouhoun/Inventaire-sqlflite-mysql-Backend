@@ -139,6 +139,8 @@ Settings ← Environments ← اختر البيئة ← Required reviewers ← �
 
 كل `push` أو دمج Pull Request في **`main`** = اختبارات، ثم نشر على **كل** السيرفرات. العمل غير المكتمل يبقى في فروع أخرى (تُختبر فقط ولا تُنشر).
 
+قائمة العملاء الذين يُنشر عليهم هي المتغير `DEPLOY_TARGETS` (Settings ← Secrets and variables ← Actions ← Variables)، مثلاً `["zakawatt","wiffak"]`. إذا لم يكن موجوداً تُستعمل هذه القائمة.
+
 يدوياً: تبويب **Actions** ← `ci-cd` ← **Run workflow** ← الفرع `main`، وفي خانة `target` اكتب `all` أو اسم عميل واحد (`wiffak` مثلاً) لنشره وحده.
 
 تابع التقدم في تبويب **Actions**: ستجد مهمة `Deploy to zakawatt` ومهمة `Deploy to wiffak`، وكل خطوة من السكربت تظهر في سجلها.
@@ -147,15 +149,7 @@ Settings ← Environments ← اختر البيئة ← Required reviewers ← �
 
 ## إضافة عميل جديد (سيرفر جديد بنفس الـ backend)
 
-1. **على السيرفر الجديد:** الخطوات 1 و 2 أعلاه: PHP ≥ 8.3، composer، Deploy Key لسحب الكود، `git clone` في مجلد خارج `public_html`، `composer install --no-dev`، `.env` بقاعدة بيانات العميل ومفاتيح **جديدة** (`APP_KEY` و `APP_API_KEY` لا تُنسخ من عميل آخر)، `php artisan migrate --force` أول مرة، Document Root على `<المجلد>/public`، و SSL.
-2. **مفتاح SSH:** الخطوات 3 و 4 و 5 لهذا السيرفر.
-3. **GitHub:** بيئة جديدة باسم العميل (مثلاً `client3`) بنفس الأسرار والمتغيرات في الخطوة 6.
-4. **الكود:** أضف الاسم إلى السطر `DEPLOY_TARGETS` في `.github/workflows/ci-cd.yml`:
-   ```yaml
-   DEPLOY_TARGETS: '["zakawatt", "wiffak", "client3"]'
-   ```
-   ثم ادمج في `main`؛ هذا الدمج ينشر على الجميع، ومنهم العميل الجديد.
-5. **تطبيقات Flutter:** للعميل build خاص من تطبيق Android و Windows، فيه `env.json` يشير إلى رابطه (`https://<الدومين>/api`) و `APP_API_KEY` الخاص به.
+كل الخطوات في **[NEW_CLIENT_AR.md](NEW_CLIENT_AR.md)**: إعداد cPanel، ثم السكربت `scripts/deploy/setup-client.sh` الذي يجهّز السيرفر بأمر واحد، ثم بيئة GitHub وإضافة الاسم إلى المتغير `DEPLOY_TARGETS`، ثم التطبيقات.
 
 ### إعداد wiffak الآن (مرة واحدة)
 

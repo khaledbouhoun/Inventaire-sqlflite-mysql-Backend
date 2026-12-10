@@ -1,5 +1,5 @@
 # Tests on every push and pull request. When the tests pass on main, deploys
-# the same commit to every client server listed in DEPLOY_TARGETS below.
+# the same commit to every client server listed in DEPLOY_TARGETS.
 # Setup: docs/CI_CD_AR.md (Arabic).
 #
 # One GitHub Environment per server (Settings > Environments), named exactly
@@ -18,7 +18,8 @@
 #   SERVER_PHP_BIN    PHP CLI >= 8.3 (default php), e.g. /opt/alt/php83/usr/bin/php
 #   COMPOSER_BIN      composer.phar (default ~/composer.phar, then `composer`)
 #   HEALTHCHECK_URL   e.g. https://inventaire.zakawatt.com/api/test
-# Repository variable:
+# Repository variables:
+#   DEPLOY_TARGETS    JSON list of environments to deploy, e.g. ["zakawatt","wiffak"]
 #   DEPLOY_MODE       ssh (default) or pull (see docs: server cron fallback)
 
 name: ci-cd
@@ -34,8 +35,11 @@ on:
 
 env:
   DEPLOY_BRANCH: main
-  # Every client server. Add a name here and an environment with that name.
-  DEPLOY_TARGETS: '["zakawatt", "wiffak"]'
+  # Every client server, as a JSON list. Set the repository variable
+  # DEPLOY_TARGETS (Settings > Secrets and variables > Actions > Variables)
+  # to add a client without changing this file. Each name needs an
+  # environment with the same name.
+  DEPLOY_TARGETS: ${{ vars.DEPLOY_TARGETS || '["zakawatt", "wiffak"]' }}
 
 permissions:
   contents: read
@@ -120,8 +124,10 @@ jobs:
         env:
           WANTED: ${{ inputs.target || 'all' }}
         run: |
+          jq -e 'type == "array" and length > 0 and all(type == "string")' <<< "$DEPLOY_TARGETS" >/dev/null \
+            || { echo "::error::DEPLOY_TARGETS must be a JSON list of names, e.g. [\"zakawatt\",\"wiffak\"]. Got: $DEPLOY_TARGETS"; exit 1; }
           if [ "$WANTED" = all ]; then
-            list="$DEPLOY_TARGETS"
+            list=$(jq -c . <<< "$DEPLOY_TARGETS")
           else
             list=$(jq -c --arg t "$WANTED" 'map(select(. == $t))' <<< "$DEPLOY_TARGETS")
             [ "$list" != "[]" ] || { echo "::error::unknown target $WANTED, expected one of $DEPLOY_TARGETS"; exit 1; }
