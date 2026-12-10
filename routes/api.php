@@ -8,6 +8,7 @@ use App\Http\Controllers\ProductController;
 use App\Http\Controllers\LemplacementController;
 use App\Http\Controllers\GestQrController;
 use App\Http\Controllers\InvontaieController;
+use App\Http\Controllers\SettingsController;
 
 /*
 |--------------------------------------------------------------------------
@@ -59,6 +60,12 @@ Route::middleware('api.key')->group(function () {
     });
 
     // -------------------------------
+    // Client settings (client_mode: qr | barcode)
+    // -------------------------------
+    Route::get('/settings', [SettingsController::class, 'show']);
+    Route::post('/settings', [SettingsController::class, 'update'])->middleware('admin');
+
+    // -------------------------------
     // Product Routes
     // -------------------------------
     Route::prefix('products')->group(function () {
@@ -95,6 +102,8 @@ Route::middleware('api.key')->group(function () {
       Route::post('/', [GestQrController::class, 'store']);
       // One QR generation = product prd_qr + QR record, atomically (newer phones; older ones keep the two requests).
       Route::post('/generate', [GestQrController::class, 'generate']);
+      // Products that already have a QR record at an emplacement (any employee).
+      Route::get('/generated', [GestQrController::class, 'generated']);
       Route::delete('/{lemp}/{usr}/{no}', [GestQrController::class, 'destroy']);
       Route::get('/{lemp}/{usr}', [GestQrController::class, 'show']);
     });

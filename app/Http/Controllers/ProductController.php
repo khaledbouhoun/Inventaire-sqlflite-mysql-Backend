@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Imports\ProductsImport;
 use App\Rules\Utf8Text;
+use App\Support\ClientMode;
 use Illuminate\Http\Request;
 use App\Models\Product;
 use Illuminate\Support\Facades\Validator;
@@ -16,12 +17,33 @@ class ProductController extends Controller
 {
     // Get all products
 
-    public function index()
+    public function index(Request $request)
     {
         $products = $this->castProducts(
-            DB::table('products')->select('prd_no', 'prd_nom', 'prd_qte', 'prd_qr')->get()
+            DB::table('products')->select($this->columns())->orderBy('prd_no')->get()
         );
-        return response()->json($products);
+        // The phones download this list at every refresh. With the ETag they
+        // send back (If-None-Match), an unchanged list is answered with an
+        // empty 304: nothing to download, nothing to merge.
+        $json = json_encode($products, JSON_UNESCAPED_UNICODE);
+        $etag = '"' . md5($json) . '"';
+        $sent = array_map('trim', explode(',', (string) $request->header('If-None-Match', '')));
+        if (in_array($etag, $sent, true)) {
+            return response('', 304)->header('ETag', $etag);
+        }
+        return response($json, 200)
+            ->header('Content-Type', 'application/json')
+            ->header('ETag', $etag);
+    }
+
+    /** Listed columns; prd_barcode only once its migration ran. */
+    private function columns(): array
+    {
+        $cols = ['prd_no', 'prd_nom', 'prd_qte', 'prd_qr'];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('products', 'prd_barcode')) {
+            $cols[] = 'prd_barcode';
+        }
+        return $cols;
     }
 
     // Mirror the Product model casts (prd_no/prd_nom string, prd_qte float).
@@ -31,6 +53,9 @@ class ProductController extends Controller
             $r->prd_no = (string) $r->prd_no;
             $r->prd_nom = $r->prd_nom === null ? null : (string) $r->prd_nom;
             $r->prd_qte = $r->prd_qte === null ? null : (float) $r->prd_qte;
+            if (property_exists($r, 'prd_barcode')) {
+                $r->prd_barcode = $r->prd_barcode === null || $r->prd_barcode === '' ? null : (string) $r->prd_barcode;
+            }
         }
         return $rows;
     }
@@ -54,7 +79,7 @@ class ProductController extends Controller
         $total = DB::table('products')->count();
         $products = $this->castProducts(
             DB::table('products')
-                ->select('prd_no', 'prd_nom', 'prd_qte', 'prd_qr')
+                ->select($this->columns())
                 ->skip($offset)->take($limit)->get()
         );
 
@@ -88,6 +113,8 @@ class ProductController extends Controller
             'code_column' => 'nullable|string|max:100',
             'designation_column' => 'nullable|string|max:100',
             'qte_column' => 'nullable|string|max:100',
+            // Optional: header of the column holding the existing barcode.
+            'barcode_column' => 'nullable|string|max:100',
         ]);
 
         if ($validator->fails()) {
@@ -117,15 +144,17 @@ class ProductController extends Controller
             $request->input('qte_column'),
             $delimiter,
             $encoding,
+            $request->input('barcode_column'),
         );
 
         try {
             Excel::import($import, $file);
-            return response()->json([
-                'data' => $import->results,
-                // 'raw' => $import->rawRows,   // what Laravel actually read 
-
-            ], 201);
+            $body = ['data' => $import->results];
+            if ($import->missingBarcodeColumn()) {
+                $body['warnings'] = ['The barcode column "' . $request->input('barcode_column')
+                    . '" was not found in the file: no barcode was imported.'];
+            }
+            return response()->json($body, 201);
         } catch (\Throwable $e) {
             // The exception message may contain SQL and row data: log it,
             // do not send it to the client.
@@ -157,13 +186,18 @@ class ProductController extends Controller
             'prd_nom' => ['required', 'string', 'max:255', new Utf8Text()],
             'prd_qte' => 'nullable|numeric',
             'prd_qr'  => ['nullable', 'string', new Utf8Text()],
+            'prd_barcode' => ['nullable', 'string', 'max:191', new Utf8Text()],
         ]);
+        if ($taken = $this->barcodeTaken($request->prd_barcode, null)) {
+            return $taken;
+        }
 
         $product = Product::create([
             'prd_no'  => $request->prd_no,
             'prd_nom' => $request->prd_nom,
             'prd_qte' => $request->prd_qte,
             'prd_qr'  => $request->prd_qr,
+            'prd_barcode' => $this->cleanBarcode($request->prd_barcode),
         ]);
 
         return response()->json($product, 201);
@@ -183,6 +217,13 @@ class ProductController extends Controller
             ], 403);
         }
 
+        // Barcode clients do not generate QR labels: an employee may not
+        // record a QR value (administrators still can).
+        if (!$this->isLegacy($request) && !$this->actorIsAdmin($request)
+            && $request->has('prd_qr') && !ClientMode::qrGenerationEnabled()) {
+            return $this->qrGenerationDisabled();
+        }
+
         $product = Product::find($prd_no);
         if (!$product) {
             return response()->json(['message' => 'Product not found'], 404);
@@ -191,6 +232,7 @@ class ProductController extends Controller
         $request->validate([
             'prd_qte' => 'nullable|numeric',
             'prd_qr' => ['nullable', 'string', new Utf8Text()],
+            'prd_barcode' => ['nullable', 'string', 'max:191', new Utf8Text()],
         ]);
 
         // prd_qr holds the full QR payload, "<prd_no> / <designation>"
@@ -208,9 +250,44 @@ class ProductController extends Controller
             $data['prd_qte'] = $request->prd_qte;
         }
 
+        // Barcode: administrators only (the employee check above refuses
+        // any other field); an empty value removes it.
+        if ($request->has('prd_barcode')) {
+            if ($taken = $this->barcodeTaken($request->prd_barcode, $prd_no)) {
+                return $taken;
+            }
+            $data['prd_barcode'] = $this->cleanBarcode($request->prd_barcode);
+        }
+
         $product->update($data);
 
         return response()->json($product, 200);
+    }
+
+    private function cleanBarcode($value): ?string
+    {
+        $value = trim((string) $value);
+        return $value === '' ? null : $value;
+    }
+
+    /** 409 when another product already has this barcode. */
+    private function barcodeTaken($barcode, ?string $exceptPrdNo)
+    {
+        $barcode = $this->cleanBarcode($barcode);
+        if ($barcode === null) {
+            return null;
+        }
+        $owner = Product::where('prd_barcode', $barcode)
+            ->when($exceptPrdNo !== null, fn ($q) => $q->where('prd_no', '!=', $exceptPrdNo))
+            ->value('prd_no');
+        if ($owner === null) {
+            return null;
+        }
+        return response()->json([
+            'status' => 'error',
+            'code' => 'barcode_taken',
+            'message' => "Barcode {$barcode} is already used by product {$owner}.",
+        ], 409);
     }
 
     // Delete product
@@ -256,7 +333,8 @@ class ProductController extends Controller
                         // each fragment must match -> AND
                         $parent->where(function ($q) use ($pattern) {
                             $q->where('prd_no', 'LIKE', $pattern)
-                                ->orWhere('prd_nom', 'LIKE', $pattern);
+                                ->orWhere('prd_nom', 'LIKE', $pattern)
+                                ->orWhere('prd_barcode', 'LIKE', $pattern);
                         });
                     }
                 });
