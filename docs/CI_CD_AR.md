@@ -1,14 +1,23 @@
 <div dir="rtl">
 
-# النشر التلقائي (CI/CD) للـ Backend على سيرفر cPanel
+# النشر التلقائي (CI/CD) للـ Backend على سيرفرات cPanel
+
+نفس الكود يُنشر على كل سيرفرات العملاء. حالياً:
+
+| العميل (Environment) | السيرفر | المجلد | الدومين |
+|---|---|---|---|
+| `zakawatt` | سيرفر Octenium (cPanel) | `~/inventaire_backend` | `inventaire.zakawatt.com` |
+| `wiffak` | سيرفر Softel (cPanel) | `~/wiffak_inventaire_backend` | `wiffak.softel.dz` |
+
+لكل عميل `.env` خاص به (قاعدة بيانات، `APP_KEY`، `APP_API_KEY`) ونسخه الاحتياطية على سيرفره.
 
 ## كيف يعمل
 
 1. عند كل `push` أو Pull Request على أي فرع، يشغّل GitHub Actions الاختبارات مرتين: مرة على SQLite ومرة على MySQL 8 (مثل السيرفر).
-2. عند `push` على الفرع **`main`** ونجاح كل الاختبارات، يتصل GitHub بالسيرفر عبر SSH ويشغّل `scripts/deploy/deploy.sh` الذي يقوم بما يلي:
+2. عند `push` على الفرع **`main`** ونجاح كل الاختبارات، يتصل GitHub **بكل سيرفر** عبر SSH (كل سيرفر في مهمة مستقلة؛ فشل سيرفر لا يوقف الآخر) ويشغّل `scripts/deploy/deploy.sh` الذي يقوم بما يلي:
    - يتحقق: وجود `.env`، عدم وجود تعديلات يدوية على ملفات المشروع في السيرفر، PHP ≥ 8.3، وجود composer و mysqldump.
    - `php artisan down` (وضع الصيانة؛ الهواتف تحتفظ ببياناتها وتعيد المحاولة لاحقاً).
-   - **نسخة احتياطية** من قاعدة البيانات بـ `mysqldump` في `~/backups/inventaire_backend/` (يحتفظ بآخر 15 نسخة) ويتحقق أنها كاملة.
+   - **نسخة احتياطية** من قاعدة البيانات بـ `mysqldump` في `~/backups/<اسم مجلد المشروع>/` (يحتفظ بآخر 15 نسخة) ويتحقق أنها كاملة.
    - ينقل الكود إلى الـ commit المختبَر، ثم `composer install --no-dev`.
    - `php artisan migrate --force`
    - `config:cache` و `route:cache` و `view:cache` ثم `php artisan up`.
@@ -79,69 +88,94 @@ chmod 600 ~/.ssh/authorized_keys
 اختبر من جهازك:
 
 ```bash
-ssh -i github_deploy_key -p 5804 fkserart@solaris.octenium.net "echo ok"
+ssh -i github_deploy_key -p <port> <user>@<host> "echo ok"
 ```
 
 ### 5. الحصول على بصمة السيرفر (known_hosts)
 
 ```bash
-ssh-keyscan -p 5804 solaris.octenium.net
+ssh-keyscan -p <port> <host>
 ```
 
-انسخ **كل** الأسطر الناتجة (تبدأ بـ `[solaris.octenium.net]:5804 ...`).
+انسخ **كل** الأسطر الناتجة (تبدأ بـ `[<host>]:<port> ...`).
 
-### 6. إضافة الأسرار في GitHub
+### 6. إضافة الأسرار في GitHub (Environment لكل عميل)
 
-في المستودع: **Settings ← Secrets and variables ← Actions**
+في المستودع: **Settings ← Environments ← New environment**، واسم البيئة **بالضبط** مثل اسمها في الجدول أعلاه (`zakawatt` أو `wiffak`). ثم داخل البيئة:
 
-تبويب **Secrets** ← New repository secret:
+**Environment secrets** ← Add secret:
 
-| الاسم | القيمة |
-|---|---|
-| `SSH_PRIVATE_KEY` | كل محتوى الملف `github_deploy_key` (من `-----BEGIN` إلى `-----END`) |
-| `SSH_HOST` | `solaris.octenium.net` |
-| `SSH_PORT` | `5804` |
-| `SSH_USER` | `fkserart` |
-| `SSH_KNOWN_HOSTS` | ناتج `ssh-keyscan` من الخطوة 5 |
+| الاسم | zakawatt | wiffak |
+|---|---|---|
+| `SSH_PRIVATE_KEY` | محتوى المفتاح الخاص لهذا السيرفر | محتوى المفتاح الخاص لهذا السيرفر |
+| `SSH_HOST` | `<host>` | `<host>` |
+| `SSH_PORT` | المنفذ | المنفذ |
+| `SSH_USER` | مستخدم cPanel | مستخدم cPanel |
+| `SSH_KNOWN_HOSTS` | ناتج `ssh-keyscan -p <port> <host>` | ناتج `ssh-keyscan -p <port> <host>` |
 
-تبويب **Variables** ← New repository variable:
+**Environment variables** ← Add variable:
 
-| الاسم | القيمة |
-|---|---|
-| `SERVER_PHP_BIN` | `/opt/alt/php83/usr/bin/php` |
-| `DEPLOY_PATH` | `inventaire_backend` |
-| `HEALTHCHECK_URL` | `https://inventaire.zakawatt.com/api/test` |
+| الاسم | zakawatt | wiffak |
+|---|---|---|
+| `DEPLOY_TARGET` | `zakawatt` | `wiffak` |
+| `DEPLOY_PATH` | `inventaire_backend` | `wiffak_inventaire_backend` |
+| `SERVER_PHP_BIN` | `/opt/alt/php83/usr/bin/php` | (اتركه فارغاً: `php` هناك هو 8.3) |
+| `HEALTHCHECK_URL` | `https://inventaire.zakawatt.com/api/test` | `https://wiffak.softel.dz/api/test` |
 
-(`COMPOSER_BIN` غير ضروري إذا كان composer في `~/composer.phar`.)
+- `DEPLOY_TARGET` **إلزامي** ويجب أن يساوي اسم البيئة. هذا حماية: إذا نسيت إعداد بيئة، يتوقف النشر عليها ولا يُرسل الكود إلى سيرفر خاطئ.
+- ضع كل شيء **داخل البيئة** وليس في Repository secrets. GitHub يستعمل قيمة المستودع إذا غابت قيمة البيئة، فقد يأخذ عميل بيانات عميل آخر. لذلك **بعد** إنشاء بيئة `zakawatt` انقل إليها الأسرار والمتغيرات القديمة، ثم احذفها من تبويب Repository (ما عدا `DEPLOY_MODE` إن وُجد).
+- يمكنك استعمال مفتاح SSH مختلف لكل سيرفر (أفضل) أو نفس المفتاح.
+- البيئة القديمة `production` لم تعد مستعملة ويمكن حذفها.
 
-بعد ذلك **احذف** ملف `github_deploy_key` من جهازك أو احفظه في مكان آمن. لا ترسله لأي أحد ولا تضعه في المستودع.
+بعد ذلك **احذف** ملف المفتاح الخاص من جهازك أو احفظه في مكان آمن. لا ترسله لأي أحد ولا تضعه في المستودع.
 
-### 7. (اختياري) موافقة يدوية قبل كل نشر
+### 7. (اختياري) موافقة يدوية قبل النشر
 
-Settings ← Environments ← `production` (اسم البيئة، يظهر بعد أول تشغيل) ← Required reviewers ← أضف حسابك. عندها ينتظر النشر ضغطك على Approve.
+Settings ← Environments ← اختر البيئة ← Required reviewers ← أضف حسابك. عندها ينتظر النشر على هذا العميل ضغطك على Approve. (حالياً لا موافقة: النشر تلقائي على الاثنين.)
 
 ---
 
 ## كيف تنشر
 
-النشر يتم تلقائياً عند كل `push` على **`main`** بعد نجاح الاختبارات.
+كل `push` أو دمج Pull Request في **`main`** = اختبارات، ثم نشر على **كل** السيرفرات. العمل غير المكتمل يبقى في فروع أخرى (تُختبر فقط ولا تُنشر).
 
-**أول مرة:** ملف الـ workflow موجود حالياً في الفرع `claude/zealous-mendel-y1wava` فقط، ولن يعمل على `main` حتى تدمجه. أكمل الإعداد (الخطوات 1 إلى 6) **قبل** الدمج، لأن الدمج نفسه يبدأ أول نشر:
+قائمة العملاء الذين يُنشر عليهم هي المتغير `DEPLOY_TARGETS` (Settings ← Secrets and variables ← Actions ← Variables)، مثلاً `["zakawatt","wiffak"]`. إذا لم يكن موجوداً تُستعمل هذه القائمة.
 
-```bash
-git checkout main
-git pull
-git merge claude/zealous-mendel-y1wava
-git push origin main
-```
+يدوياً: تبويب **Actions** ← `ci-cd` ← **Run workflow** ← الفرع `main`، وفي خانة `target` اكتب `all` أو اسم عميل واحد (`wiffak` مثلاً) لنشره وحده.
 
-بعد ذلك، كل `push` أو دمج Pull Request في `main` = نشر على السيرفر. العمل غير المكتمل يبقى في فروع أخرى (تُختبر فقط ولا تُنشر).
-
-أو يدوياً: تبويب **Actions** ← `ci-cd` ← **Run workflow** ← اختر `main`.
-
-تابع التقدم في تبويب **Actions**. كل خطوة من السكربت تظهر في السجل.
+تابع التقدم في تبويب **Actions**: ستجد مهمة `Deploy to zakawatt` ومهمة `Deploy to wiffak`، وكل خطوة من السكربت تظهر في سجلها.
 
 ---
+
+## إضافة عميل جديد (سيرفر جديد بنفس الـ backend)
+
+كل الخطوات في **[NEW_CLIENT_AR.md](NEW_CLIENT_AR.md)**: إعداد cPanel، ثم السكربت `scripts/deploy/setup-client.sh` الذي يجهّز السيرفر بأمر واحد، ثم بيئة GitHub وإضافة الاسم إلى المتغير `DEPLOY_TARGETS`، ثم التطبيقات.
+
+### إعداد wiffak الآن (مرة واحدة)
+
+على سيرفر Softel (`ssh softel`):
+
+```bash
+# Deploy Key للسحب من GitHub: ssh-keygen ثم أضف .pub في GitHub ← Settings ← Deploy keys (قراءة فقط)
+cd ~ && git clone git@github.com:khaledbouhoun/inventaire-backend.git wiffak_inventaire_backend
+cd ~/wiffak_inventaire_backend
+composer install --no-dev --optimize-autoloader
+cp .env.example .env     # ثم عدّل: APP_URL=https://wiffak.softel.dz و DB_* لقاعدة wiffak و APP_API_KEY جديد
+php artisan key:generate
+php artisan migrate --force
+git config core.fileMode false
+git status               # يجب ألا يظهر أي ملف معدّل
+```
+
+إذا أضاف cPanel سطر PHP في `public/.htaccess` (عند اختيار PHP 8.3 للدومين)، سيظهر الملف معدّلاً ويرفض السكربت النشر. احتفظ بسطر cPanel وأخبر git أن يتجاهل الملف، كما على سيرفر zakawatt:
+
+```bash
+git update-index --skip-worktree public/.htaccess
+```
+
+ثم من جهازك: مفتاح GitHub Actions لهذا السيرفر (الخطوات 3 و 4)، و `ssh-keyscan -p <port> <host>`، ثم بيئة `wiffak` في GitHub (الخطوة 6).
+
+**الترتيب مهم:** أنشئ البيئتين `zakawatt` و `wiffak` كاملتين **قبل** دمج هذا التعديل في `main`. إذا نقصت بيئة، يتوقف النشر عليها بأمان (لا يتغير شيء في ذلك السيرفر)، ويستمر النشر على الآخر.
 
 ## إذا لم يستطع GitHub الاتصال بالسيرفر (الخطة البديلة)
 
@@ -149,7 +183,7 @@ git push origin main
 
 1. اطلب من دعم Octenium السماح بـ SSH على المنفذ 5804 من عناوين GitHub Actions (القائمة في `https://api.github.com/meta` تحت `actions`)، أو
 2. **وضع السحب (pull):** السيرفر هو من يسحب الكود:
-   - في GitHub Variables أضف `DEPLOY_MODE` = `pull`. عندها بعد نجاح الاختبارات على `main` يحدّث GitHub الفرع `deploy-verified` فقط.
+   - في GitHub Variables أضف `DEPLOY_MODE` = `pull`. عندها بعد نجاح الاختبارات على `main` يحدّث GitHub الفرع `deploy-verified` فقط. (هذا الوضع يشمل كل السيرفرات: ضع الـ cron على كل سيرفر بمجلده.)
    - في cPanel ← Cron Jobs، أضف (كل 5 دقائق):
 
 ```bash
