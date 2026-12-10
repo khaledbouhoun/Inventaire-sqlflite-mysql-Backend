@@ -137,6 +137,18 @@ fi
 say "Git"
 git config core.fileMode false
 grep -qxF 'public/.user.ini' .git/info/exclude 2>/dev/null || printf 'public/.user.ini\npublic/php.ini\n.well-known/\n' >> .git/info/exclude
+# cPanel's PHP selector may rewrite public/.htaccess and drop the rule that
+# passes "Authorization: Bearer" to PHP: every logged-in request then gets
+# 401 token_required. Put the rule back, keeping cPanel's lines.
+if ! grep -q 'HTTP_AUTHORIZATION' public/.htaccess; then
+  cp public/.htaccess "$HOME/htaccess.before-setup.$(date +%s)"
+  if grep -q 'RewriteEngine On' public/.htaccess; then
+    sed -i '0,/RewriteEngine On/s//RewriteEngine On\n    RewriteCond %{HTTP:Authorization} .\n    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]/' public/.htaccess
+  else
+    git show HEAD:public/.htaccess >> public/.htaccess
+  fi
+  echo "public/.htaccess: Authorization rule restored (cPanel had removed it)."
+fi
 if ! git diff --quiet -- public/.htaccess; then
   git update-index --skip-worktree public/.htaccess
   echo "public/.htaccess changed by cPanel: kept, and ignored by git."
